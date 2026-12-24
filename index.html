@@ -1,0 +1,783 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f7f5f0">
+  <meta name="description" content="STREETFRAME — Discover and purchase your street photography portraits.">
+  <title>STREETFRAME — Your Moment. Your Photograph.</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+  <!-- HEADER -->
+  <header class="site-header">
+    <div class="header-inner">
+
+      <a href="#home" class="brand" data-view-link="home" aria-label="STREETFRAME Home">
+        STREETFRAME<span>.</span>
+      </a>
+
+      <nav class="main-nav" aria-label="Main navigation">
+        <a href="#home" data-view-link="home">Home</a>
+        <a href="#how-it-works" data-scroll-link>How it works</a>
+        <a href="#customer-gallery" data-view-link="customer-gallery">Find my photos</a>
+        <a href="#photographer-login" data-view-link="photographer-login">Photographer</a>
+      </nav>
+
+      <a href="#customer-gallery"
+         class="header-cta"
+         data-view-link="customer-gallery">
+        Find my photos
+      </a>
+
+      <button class="mobile-menu-toggle"
+              id="mobileMenuToggle"
+              type="button"
+              aria-label="Open navigation"
+              aria-expanded="false">
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+
+    </div>
+
+    <div class="mobile-nav" id="mobileNav">
+      <a href="#home" data-view-link="home">Home</a>
+      <a href="#how-it-works" data-scroll-link>How it works</a>
+      <a href="#customer-gallery" data-view-link="customer-gallery">Find my photos</a>
+      <a href="#photographer-login" data-view-link="photographer-login">Photographer</a>
+    </div>
+  </header>
+
+
+  <main>
+
+    <!-- HOME VIEW -->
+    <section class="view active" id="view-home" data-view="home">
+
+      <section class="hero">
+        <div class="hero-content">
+
+          <p class="eyebrow">YOUR MOMENT. YOUR PHOTOGRAPH.</p>
+
+          <h1>
+            A moment worth<br>
+            <em>remembering.</em>
+          </h1>
+
+          <p class="hero-description">
+            We capture spontaneous moments on the streets.
+            Find your photographs, choose your favourites
+            and keep your memories forever.
+          </p>
+
+          <div class="hero-actions">
+            <a href="#customer-gallery"
+               class="button button-primary"
+               data-view-link="customer-gallery">
+              Find my photos
+            </a>
+
+            <a href="#how-it-works" class="button button-secondary" data-scroll-link>
+              How it works
+            </a>
+          </div>
+
+          <p class="hero-note">Your photographs. Your choice. Your memories.</p>
+
+        </div>
+
+        <div class="hero-visual">
+          <div class="hero-image-placeholder">
+            <div class="hero-image-overlay">
+              <span>STREETFRAME</span>
+              <small>REAL MOMENTS. REAL PEOPLE.</small>
+            </div>
+          </div>
+        </div>
+      </section>
+
+
+      <!-- HOW IT WORKS -->
+      <section class="how-section" id="how-it-works">
+
+        <div class="section-heading">
+          <p class="eyebrow">SIMPLE AND EASY</p>
+          <h2>How it works</h2>
+          <p>
+            Your photographs are just a few steps away.
+          </p>
+        </div>
+
+        <div class="steps-grid">
+
+          <article class="step-card">
+            <span class="step-number">01</span>
+            <div class="step-icon">⌕</div>
+            <h3>Find your gallery</h3>
+            <p>
+              Enter the unique gallery code given to you
+              by your STREETFRAME photographer.
+            </p>
+          </article>
+
+          <article class="step-card">
+            <span class="step-number">02</span>
+            <div class="step-icon">♡</div>
+            <h3>Choose your photos</h3>
+            <p>
+              Browse your private gallery and select
+              the photographs you want to keep.
+            </p>
+          </article>
+
+          <article class="step-card">
+            <span class="step-number">03</span>
+            <div class="step-icon">€</div>
+            <h3>Choose your package</h3>
+            <p>
+              Select the package that suits you
+              and complete your payment securely.
+            </p>
+          </article>
+
+          <article class="step-card">
+            <span class="step-number">04</span>
+            <div class="step-icon">↓</div>
+            <h3>Download your memories</h3>
+            <p>
+              Once your payment is confirmed,
+              download your original photographs.
+            </p>
+          </article>
+
+        </div>
+
+        <div class="section-action">
+          <a href="#customer-gallery"
+             class="button button-primary"
+             data-view-link="customer-gallery">
+            Find my photos
+          </a>
+        </div>
+
+      </section>
+
+
+      <!-- PACKAGES -->
+      <section class="packages-intro">
+
+        <div class="section-heading">
+          <p class="eyebrow">KEEP YOUR FAVOURITES</p>
+          <h2>Choose your memories</h2>
+          <p>
+            Select your photographs and choose the package
+            that works best for you.
+          </p>
+        </div>
+
+        <div class="intro-package-grid">
+
+          <article class="intro-package">
+            <h3>Single</h3>
+            <strong>€5</strong>
+            <p>1 photograph</p>
+          </article>
+
+          <article class="intro-package">
+            <h3>Small set</h3>
+            <strong>€10</strong>
+            <p>3 photographs</p>
+          </article>
+
+          <article class="intro-package">
+            <h3>Collection</h3>
+            <strong>€25</strong>
+            <p>10 photographs</p>
+          </article>
+
+          <article class="intro-package">
+            <h3>Full session</h3>
+            <strong>€50</strong>
+            <p>All photographs</p>
+          </article>
+
+        </div>
+
+      </section>
+
+
+      <!-- FINAL HOME CTA -->
+      <section class="final-cta">
+        <p class="eyebrow">YOUR PHOTOGRAPHS ARE WAITING</p>
+        <h2>Let's find your moment.</h2>
+        <a href="#customer-gallery"
+           class="button button-light"
+           data-view-link="customer-gallery">
+          Find my photos
+        </a>
+      </section>
+
+    </section>
+
+
+
+    <!-- CUSTOMER GALLERY VIEW -->
+    <section class="view" id="view-customer-gallery" data-view="customer-gallery">
+
+      <div class="page-container">
+
+        <div class="page-heading">
+          <p class="eyebrow">YOUR PRIVATE GALLERY</p>
+          <h1>Find your photos</h1>
+          <p>
+            Enter the unique code provided by your photographer
+            to access your photographs.
+          </p>
+        </div>
+
+        <form id="galleryAccessForm" class="access-form">
+
+          <label for="galleryCode">Gallery code</label>
+
+          <div class="access-form-row">
+            <input
+              type="text"
+              id="galleryCode"
+              name="galleryCode"
+              placeholder="Enter your gallery code"
+              autocomplete="off"
+              required
+            >
+
+            <button type="submit" class="button button-primary">
+              Find gallery
+            </button>
+          </div>
+
+          <p id="galleryAccessMessage" class="form-message" aria-live="polite"></p>
+
+        </form>
+
+
+        <!-- CUSTOMER GALLERY CONTENT -->
+        <div id="customerGalleryContent" class="gallery-content" hidden>
+
+          <div class="gallery-header">
+            <div>
+              <p class="eyebrow">YOUR PHOTOGRAPHS</p>
+              <h2 id="customerGalleryTitle">Your gallery</h2>
+              <p id="customerGalleryLocation"></p>
+              <p id="customerGalleryCode"></p>
+            </div>
+
+            <div class="gallery-stats">
+              <span id="customerPhotoCount">0 photos</span>
+              <span id="selectedPhotoCount">0 selected</span>
+            </div>
+          </div>
+
+          <div id="customerPhotoGrid" class="photo-grid"></div>
+
+          <div class="gallery-selection-actions">
+            <button type="button"
+                    id="clearPhotoSelection"
+                    class="button button-secondary">
+              Clear selection
+            </button>
+          </div>
+
+
+          <!-- PACKAGE SELECTION -->
+          <section class="checkout-section">
+
+            <div class="section-heading">
+              <p class="eyebrow">YOUR COLLECTION</p>
+              <h2>Choose your package</h2>
+              <p>Select the package you want to purchase.</p>
+            </div>
+
+            <div class="package-grid">
+
+              <button type="button"
+                      class="package-card"
+                      data-package="5">
+                <span class="package-name">Single</span>
+                <strong>€5</strong>
+                <span>1 photograph</span>
+              </button>
+
+              <button type="button"
+                      class="package-card"
+                      data-package="10">
+                <span class="package-name">Small set</span>
+                <strong>€10</strong>
+                <span>3 photographs</span>
+              </button>
+
+              <button type="button"
+                      class="package-card"
+                      data-package="25">
+                <span class="package-name">Collection</span>
+                <strong>€25</strong>
+                <span>10 photographs</span>
+              </button>
+
+              <button type="button"
+                      class="package-card"
+                      data-package="50">
+                <span class="package-name">Full session</span>
+                <strong>€50</strong>
+                <span>All photographs</span>
+              </button>
+
+            </div>
+
+
+            <!-- CHECKOUT -->
+            <div id="checkoutPanel" class="checkout-panel">
+
+              <h3>Complete your order</h3>
+
+              <label for="customerEmail">
+                Email address (optional)
+              </label>
+
+              <input
+                type="email"
+                id="customerEmail"
+                name="customerEmail"
+                placeholder="you@example.com"
+                autocomplete="email"
+              >
+
+              <p id="checkoutMessage" class="form-message" aria-live="polite"></p>
+
+              <button type="button"
+                      id="createCustomerOrder"
+                      class="button button-primary button-full">
+                Continue to payment
+              </button>
+
+              <p class="checkout-note">
+                Your original photographs become available
+                after payment verification.
+              </p>
+
+            </div>
+
+          </section>
+
+        </div>
+
+
+        <!-- CUSTOMER ORDER / DOWNLOAD -->
+        <section id="customerOrderSection" class="customer-order-section" hidden>
+
+          <div class="section-heading">
+            <p class="eyebrow">YOUR PURCHASE</p>
+            <h2>Your photographs</h2>
+            <p>
+              After your payment has been confirmed,
+              your purchased photographs will appear here.
+            </p>
+          </div>
+
+          <button type="button"
+                  id="downloadPurchasedPhotos"
+                  class="button button-primary">
+            Access my downloads
+          </button>
+
+          <p id="downloadMessage" class="form-message" aria-live="polite"></p>
+
+          <div id="downloadList" class="download-list"></div>
+
+        </section>
+
+      </div>
+
+    </section>
+
+
+
+    <!-- PHOTOGRAPHER LOGIN VIEW -->
+    <section class="view" id="view-photographer-login" data-view="photographer-login">
+
+      <div class="page-container narrow-container">
+
+        <div class="page-heading">
+          <p class="eyebrow">STREETFRAME ADMINISTRATION</p>
+          <h1>Photographer login</h1>
+          <p>
+            Sign in to manage your galleries, photographs and orders.
+          </p>
+        </div>
+
+        <form id="adminLoginForm" class="auth-form">
+
+          <label for="adminEmail">Email address</label>
+          <input
+            type="email"
+            id="adminEmail"
+            name="email"
+            placeholder="Your email address"
+            autocomplete="username"
+            required
+          >
+
+          <label for="adminPassword">Password</label>
+          <input
+            type="password"
+            id="adminPassword"
+            name="password"
+            placeholder="Your password"
+            autocomplete="current-password"
+            required
+          >
+
+          <p id="adminLoginMessage" class="form-message" aria-live="polite"></p>
+
+          <button type="submit" class="button button-primary button-full">
+            Sign in
+          </button>
+
+        </form>
+
+        <div class="back-home">
+          <a href="#home" data-view-link="home">← Back to home</a>
+        </div>
+
+      </div>
+
+    </section>
+
+
+
+    <!-- ADMIN DASHBOARD VIEW -->
+    <section class="view" id="view-admin-dashboard" data-view="admin-dashboard">
+
+      <div class="dashboard-container">
+
+        <div class="dashboard-header">
+          <div>
+            <p class="eyebrow">STREETFRAME MANAGEMENT</p>
+            <h1>Dashboard</h1>
+            <p>Manage your photography business.</p>
+          </div>
+
+          <button type="button" id="adminLogoutButton" class="button button-secondary">
+            Log out
+          </button>
+        </div>
+
+
+        <!-- DASHBOARD NAVIGATION -->
+        <nav class="dashboard-tabs" aria-label="Dashboard navigation">
+
+          <button type="button"
+                  class="dashboard-tab active"
+                  data-admin-tab="galleries">
+            Galleries
+          </button>
+
+          <button type="button"
+                  class="dashboard-tab"
+                  data-admin-tab="upload">
+            Upload photos
+          </button>
+
+          <button type="button"
+                  class="dashboard-tab"
+                  data-admin-tab="orders">
+            Orders
+          </button>
+
+        </nav>
+
+
+        <!-- GALLERIES TAB -->
+        <section class="dashboard-panel active" id="adminTabGalleries" data-admin-panel="galleries">
+
+          <div class="dashboard-section-heading">
+            <div>
+              <h2>Your galleries</h2>
+              <p>Create and manage customer galleries.</p>
+            </div>
+          </div>
+
+          <form id="sessionCreateForm" class="dashboard-form">
+
+            <h3>Create a new gallery</h3>
+
+            <label for="sessionTitle">Gallery title</label>
+            <input
+              type="text"
+              id="sessionTitle"
+              name="title"
+              placeholder="Example: Las Palmas Street Photos"
+              required
+            >
+
+            <label for="sessionLocation">Location</label>
+            <input
+              type="text"
+              id="sessionLocation"
+              name="location"
+              placeholder="Example: Las Palmas"
+            >
+
+            <label for="sessionExpiry">Expiry date (optional)</label>
+            <input
+              type="date"
+              id="sessionExpiry"
+              name="expiresAt"
+            >
+
+            <p id="sessionCreateMessage" class="form-message" aria-live="polite"></p>
+
+            <button type="submit" class="button button-primary">
+              Create gallery
+            </button>
+
+          </form>
+
+          <div class="dashboard-list-heading">
+            <h3>Existing galleries</h3>
+            <button type="button"
+                    id="refreshSessionsButton"
+                    class="button button-secondary">
+              Refresh
+            </button>
+          </div>
+
+          <div id="adminGalleryList" class="admin-list"></div>
+
+        </section>
+
+
+        <!-- UPLOAD TAB -->
+        <section class="dashboard-panel" id="adminTabUpload" data-admin-panel="upload">
+
+          <div class="dashboard-section-heading">
+            <div>
+              <h2>Upload photographs</h2>
+              <p>Add original photographs to one of your galleries.</p>
+            </div>
+          </div>
+
+          <form id="uploadPhotoForm" class="dashboard-form">
+
+            <label for="uploadSessionSelect">Select gallery</label>
+            <select id="uploadSessionSelect" name="sessionId" required>
+              <option value="">Choose a gallery</option>
+            </select>
+
+            <label for="photoFiles">Choose photographs</label>
+            <input
+              type="file"
+              id="photoFiles"
+              name="photos"
+              accept="image/jpeg,image/png,image/webp,image/heic"
+              multiple
+              required
+            >
+
+            <p class="upload-hint">
+              JPEG, PNG, WebP and HEIC files are accepted.
+            </p>
+
+            <p id="uploadMessage" class="form-message" aria-live="polite"></p>
+
+            <button type="submit" class="button button-primary">
+              Upload photographs
+            </button>
+
+          </form>
+
+          <div class="dashboard-section-heading">
+            <h3>Gallery photographs</h3>
+          </div>
+
+          <div id="adminPhotoGrid" class="photo-grid admin-photo-grid"></div>
+
+        </section>
+
+
+        <!-- ORDERS TAB -->
+        <section class="dashboard-panel" id="adminTabOrders" data-admin-panel="orders">
+
+          <div class="dashboard-section-heading">
+            <div>
+              <h2>Customer orders</h2>
+              <p>Review orders and manually verify SumUp payments.</p>
+            </div>
+
+            <button type="button"
+                    id="refreshOrdersButton"
+                    class="button button-secondary">
+              Refresh orders
+            </button>
+          </div>
+
+          <div class="payment-instructions">
+            <h3>Payment verification</h3>
+            <p>
+              Check the actual transaction in your SumUp account
+              before confirming an order here.
+            </p>
+            <p>
+              Never confirm an order based only on a customer's
+              screenshot or payment-page redirect.
+            </p>
+          </div>
+
+          <div id="adminOrdersList" class="admin-orders-list"></div>
+
+        </section>
+
+      </div>
+
+    </section>
+
+
+
+    <!-- TERMS VIEW -->
+    <section class="view" id="view-terms" data-view="terms">
+
+      <div class="page-container text-page">
+
+        <p class="eyebrow">INFORMATION</p>
+        <h1>Terms and conditions</h1>
+
+        <p>
+          STREETFRAME provides private photography galleries
+          where customers can view and purchase photographs.
+        </p>
+
+        <h2>Orders and payments</h2>
+        <p>
+          Customers select a package and complete payment
+          using the payment link provided during checkout.
+          Orders are processed after payment verification.
+        </p>
+
+        <h2>Digital photographs</h2>
+        <p>
+          Purchased original photographs are made available
+          for digital download after the order is confirmed.
+        </p>
+
+        <h2>Contact</h2>
+        <p>
+          For questions about an order or your photographs,
+          contact the STREETFRAME team.
+        </p>
+
+        <a href="#home" data-view-link="home">← Back to home</a>
+
+      </div>
+
+    </section>
+
+
+
+    <!-- PRIVACY VIEW -->
+    <section class="view" id="view-privacy" data-view="privacy">
+
+      <div class="page-container text-page">
+
+        <p class="eyebrow">YOUR INFORMATION</p>
+        <h1>Privacy policy</h1>
+
+        <p>
+          STREETFRAME uses the information necessary to
+          operate private photography galleries, process orders
+          and deliver purchased photographs.
+        </p>
+
+        <h2>Information we may process</h2>
+        <p>
+          This may include gallery codes, selected photographs,
+          order details and an email address when provided.
+        </p>
+
+        <h2>Photograph storage</h2>
+        <p>
+          Original photographs and preview photographs are
+          stored in private storage. Access is controlled
+          by the gallery and order workflow.
+        </p>
+
+        <h2>Payments</h2>
+        <p>
+          Payments are handled through the payment provider.
+          STREETFRAME does not ask customers to send
+          card details through this website.
+        </p>
+
+        <h2>Contact</h2>
+        <p>
+          For privacy-related questions, contact the
+          STREETFRAME team.
+        </p>
+
+        <a href="#home" data-view-link="home">← Back to home</a>
+
+      </div>
+
+    </section>
+
+  </main>
+
+
+
+  <!-- FOOTER -->
+  <footer class="site-footer">
+
+    <div class="footer-inner">
+
+      <div class="footer-brand">
+        <a href="#home" class="brand" data-view-link="home">
+          STREETFRAME<span>.</span>
+        </a>
+        <p>Real moments. Beautiful memories.</p>
+      </div>
+
+      <div class="footer-links">
+        <a href="#home" data-view-link="home">Home</a>
+        <a href="#how-it-works" data-scroll-link>How it works</a>
+        <a href="#customer-gallery" data-view-link="customer-gallery">Find my photos</a>
+        <a href="#photographer-login" data-view-link="photographer-login">Photographer</a>
+        <a href="#terms" data-view-link="terms">Terms</a>
+        <a href="#privacy" data-view-link="privacy">Privacy</a>
+      </div>
+
+      <p class="footer-copyright">
+        © <span id="current-year"></span> STREETFRAME. All rights reserved.
+      </p>
+
+    </div>
+
+  </footer>
+
+
+  <!-- NOTIFICATION -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+
+  <!-- SCRIPTS -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <script src="script.js?v=direct-supabase-20261225"></script>
+
+</body>
+</html>

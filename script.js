@@ -1,0 +1,1460 @@
+
+/* =========================================================
+   STREETFRAME — COMPLETE FRONTEND SCRIPT
+   Supabase + private galleries + SumUp manual payments
+   Zero commission. No marketplace. Admin-owned workflow.
+   ========================================================= */
+
+"use strict";
+
+/* -------------------- CONFIGURATION -------------------- */
+
+const SUPABASE_URL = "https://enfcganidowzghnmhhyl.supabase.co";
+const SUPABASE_PUBLIC_KEY = "sb_publishable_qhER_6vnAy6CPR9LlS7nmA_9QNJqqzL";
+
+const FUNCTION_URL = "/api";
+
+const SUMUP_LINKS = {
+  "5": "https://pay.sumup.com/p/s/XQDK4B43NL",
+  "10": "https://pay.sumup.com/p/s/XIM7P1RMZY",
+  "25": "https://pay.sumup.com/p/s/XCWQKMZDSM",
+  "50": "https://pay.sumup.com/p/s/XCDOVE2COW"
+};
+
+const PACKAGES = {
+  "5":  { price: 5, photos: 1,  label: "1 Photo" },
+  "10": { price: 10, photos: 3,  label: "3 Photos" },
+  "25": { price: 25, photos: 10, label: "10 Photos" },
+  "50": { price: 50, photos: null, label: "Full Session" }
+};
+
+const ORIGINALS_BUCKET = "streetframe-originals";
+const PREVIEWS_BUCKET = "streetframe-previews";
+const PREVIEW_MAX_WIDTH = 1400;
+const PREVIEW_QUALITY = 0.78;
+const SIGNED_URL_SECONDS = 3600;
+
+/* -------------------- SUPABASE CLIENT -------------------- */
+
+if (!window.supabase || !window.supabase.createClient) {
+  alert("STREETFRAME could not load Supabase. Please refresh the page.");
+  throw new Error("Supabase SDK unavailable.");
+}
+
+const supabaseClient = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_PUBLIC_KEY,
+  {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true
+    },
+    global: {
+      headers: {
+        "x-client-info": "streetframe-web"
+      }
+    }
+  }
+);
+
+/* -------------------- APPLICATION STATE -------------------- */
+
+const state = {
+  user: null,
+  isAdmin: false,
+  currentView: "home",
+  currentGallery: null,
+  galleryPhotos: [],
+  selectedPhotoIds: new Set(),
+  selectedPackage: null,
+  currentOrderId: null,
+  adminGalleries: [],
+  uploadGalleryId: null,
+  adminOrders: [],
+  adminPhotos: []
+};
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) =>
+  Array.from(root.querySelectorAll(selector));
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, character => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#039;"
+  })[character]);
+}
+
+function showMessage(element, message, type = "info") {
+  if (!element) return;
+  element.textContent = message;
+  element.dataset.type = type;
+  element.style.display = "block";
+}
+
+function hideMessage(element) {
+  if (!element) return;
+  element.textContent = "";
+  element.style.display = "none";
+}
+
+function setButtonLoading(button, loading, text = "Please wait...") {
+  if (!button) return;
+  if (loading) {
+    button.dataset.originalText = button.textContent;
+    button.disabled = true;
+    button.textContent = text;
+  } else {
+    button.disabled = false;
+    if (button.dataset.originalText) {
+      button.textContent = button.dataset.originalText;
+      delete button.dataset.originalText;
+    }
+  }
+}
+
+function showToast(message) {
+  const toast = $("#toast");
+  if (!toast) {
+    console.log(message);
+    return;
+  }
+  toast.textContent = message;
+  toast.classList.add("visible");
+  clearTimeout(showToast.timeout);
+  showToast.timeout = setTimeout(() => {
+    toast.classList.remove("visible");
+  }, 3500);
+}
+
+function formatDate(value) {
+  if (!value) return "—";
+  return new Date(value).toLocaleString();
+}
+
+function makeSessionCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let result = "";
+  for (let i = 0; i < 8; i++) {
+    result += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return result;
+}
+
+/* -------------------- EDGE FUNCTION REQUESTS -------------------- */
+
+/*
+  Direct fetch is used for get-gallery instead of functions.invoke.
+  This makes the request URL, headers and response handling explicit.
+*/
+
+async function callEdgeFunction(functionName, payload = {}) {
+  const endpoint = `${FUNCTION_URL}/${encodeURIComponent(functionName)}`;
+  let response;
+
+  try {
+    response = await fetch(endpoint, {
+      method: "POST",
+      mode: "cors",
+      cache: "no-store",
+      credentials: "omit",
+      headers: {
+        "Content-Type": "application/json",
+        "apikey": SUPABASE_PUBLIC_KEY
+      },
+      body: JSON.stringify(payload)
+    });
+  } catch (error) {
+    console.error(`STREETFRAME ${functionName} network/CORS failure:`, error);
+    const detail = error && error.message ? ` (${error.message})` : "";
+    throw new Error(
+      `Cloudflare could not reach the ${functionName} service. Check the Worker deployment and Supabase Edge Function.${detail}`
+    );
+  }
+
+  const raw = await response.text();
+  let data = {};
+
+  try {
+    data = raw ? JSON.parse(raw) : {};
+  } catch {
+    throw new Error(
+      `${functionName} returned HTTP ${response.status}, but its response was not valid JSON: ${raw.slice(0, 300)}`
+    );
+  }
+
+  if (!response.ok || data.success === false) {
+    const serverMessage = data.error || data.message || data.msg;
+    throw new Error(
+      `${functionName} returned HTTP ${response.status}: ${serverMessage || raw.slice(0, 300) || "Unknown server error."}`
+    );
+  }
+
+  return data;
+}
+
+async function callAdminFunction(action, payload = {}) {
+  const { data: sessionData } = await supabaseClient.auth.getSession();
+  const accessToken = sessionData?.session?.access_token;
+
+  if (!accessToken) {
+    throw new Error("Your administrator session has expired. Please log in again.");
+  }
+
+  const response = await fetch(`${FUNCTION_URL}/manage-orders`, {
+    method: "POST",
+    mode: "cors",
+    headers: {
+      "Content-Type": "application/json",
+      "apikey": SUPABASE_PUBLIC_KEY,
+      "Authorization": `Bearer ${accessToken}`
+    },
+    body: JSON.stringify({
+      action,
+      ...payload
+    })
+  });
+
+  const raw = await response.text();
+  let data;
+
+  try {
+    data = raw ? JSON.parse(raw) : {};
+  } catch {
+    throw new Error("The server returned an invalid response.");
+  }
+
+  if (!response.ok || data.success === false) {
+    throw new Error(data.error || data.message || `Request failed (${response.status}).`);
+  }
+
+  return data;
+}
+
+/* -------------------- NAVIGATION -------------------- */
+
+function navigateTo(viewName, updateHash = true) {
+  const target = $(`[data-view="${viewName}"]`);
+  if (!target) {
+    console.warn("Unknown view:", viewName);
+    return;
+  }
+
+  $$(".view").forEach(view => view.classList.remove("active"));
+  target.classList.add("active");
+
+  state.currentView = viewName;
+
+  $$("[data-view-link]").forEach(link => {
+    link.classList.toggle(
+      "active",
+      link.dataset.viewLink === viewName
+    );
+  });
+
+  const mobileNav = $("#mobileNav");
+  if (mobileNav) mobileNav.classList.remove("open");
+
+  if (updateHash) {
+    history.pushState({ view: viewName }, "", `#${viewName}`);
+  }
+
+  window.scrollTo({ top: 0, behavior: "smooth" });
+
+  if (viewName === "admin-dashboard" && state.isAdmin) {
+    loadAdminDashboard();
+  }
+}
+
+function handleHashNavigation() {
+  const hash = window.location.hash.replace("#", "") || "home";
+  const validViews = [
+    "home",
+    "customer-gallery",
+    "photographer-login",
+    "admin-dashboard",
+    "terms",
+    "privacy"
+  ];
+
+  if (hash === "how-it-works") {
+    navigateTo("home", false);
+    setTimeout(() => {
+      $("#how-it-works")?.scrollIntoView({ behavior: "smooth" });
+    }, 100);
+    return;
+  }
+
+  navigateTo(validViews.includes(hash) ? hash : "home", false);
+}
+
+function setupNavigation() {
+  $$("[data-view-link]").forEach(link => {
+    link.addEventListener("click", event => {
+      event.preventDefault();
+      navigateTo(link.dataset.viewLink);
+    });
+  });
+
+  $$("[data-scroll-link]").forEach(link => {
+    link.addEventListener("click", event => {
+      const href = link.getAttribute("href") || "";
+      const id = href.replace("#", "");
+      const section = document.getElementById(id);
+
+      if (section) {
+        event.preventDefault();
+        navigateTo("home", false);
+        setTimeout(() => {
+          document.getElementById(id)?.scrollIntoView({
+            behavior: "smooth"
+          });
+        }, 100);
+      }
+    });
+  });
+
+  $("#mobileMenuToggle")?.addEventListener("click", () => {
+    $("#mobileNav")?.classList.toggle("open");
+  });
+
+  window.addEventListener("popstate", handleHashNavigation);
+  window.addEventListener("hashchange", handleHashNavigation);
+
+  handleHashNavigation();
+}
+
+/* -------------------- AUTHENTICATION -------------------- */
+
+async function verifyAdmin() {
+  if (!state.user) return false;
+
+  const { data, error } = await supabaseClient
+    .from("user_roles")
+    .select("role")
+    .eq("user_id", state.user.id)
+    .eq("role", "admin")
+    .maybeSingle();
+
+  if (error) {
+    console.error("Admin permission check:", error);
+    throw new Error("Could not verify administrator permission: " + error.message);
+  }
+
+  return data?.role === "admin";
+}
+
+async function loginAdmin(event) {
+  event.preventDefault();
+
+  const form = event.currentTarget;
+  const button = $("button[type='submit']", form);
+  const message = $("#adminLoginMessage");
+
+  hideMessage(message);
+
+  const email = $("#adminEmail")?.value.trim();
+  const password = $("#adminPassword")?.value;
+
+  if (!email || !password) {
+    showMessage(message, "Enter your email and password.", "error");
+    return;
+  }
+
+  setButtonLoading(button, true, "Signing in...");
+
+  try {
+    const { data, error } = await supabaseClient.auth.signInWithPassword({
+      email,
+      password
+    });
+
+    if (error) throw error;
+
+    state.user = data.user;
+    state.isAdmin = await verifyAdmin();
+
+    if (!state.isAdmin) {
+      await supabaseClient.auth.signOut();
+      state.user = null;
+      throw new Error("This account does not have administrator access.");
+    }
+
+    showToast("Administrator login successful.");
+    navigateTo("admin-dashboard");
+    await loadAdminDashboard();
+
+  } catch (error) {
+    console.error("Login error:", error);
+    showMessage(message, error.message || "Login failed.", "error");
+  } finally {
+    setButtonLoading(button, false);
+  }
+}
+
+async function logoutAdmin() {
+  try {
+    await supabaseClient.auth.signOut();
+  } catch (error) {
+    console.error(error);
+  }
+
+  state.user = null;
+  state.isAdmin = false;
+  state.currentGallery = null;
+  state.galleryPhotos = [];
+  state.selectedPhotoIds.clear();
+
+  navigateTo("home");
+  showToast("You have been signed out.");
+}
+
+async function restoreAuthentication() {
+  const { data, error } = await supabaseClient.auth.getSession();
+
+  if (error || !data.session?.user) return;
+
+  state.user = data.session.user;
+
+  try {
+    state.isAdmin = await verifyAdmin();
+    if (state.isAdmin && window.location.hash === "#admin-dashboard") {
+      navigateTo("admin-dashboard", false);
+      await loadAdminDashboard();
+    }
+  } catch (error) {
+    console.error("Session restoration:", error);
+    state.isAdmin = false;
+  }
+}
+
+/* -------------------- ADMIN GALLERIES -------------------- */
+
+async function createGallery(event) {
+  event.preventDefault();
+
+  if (!state.isAdmin || !state.user) {
+    showToast("Please log in as administrator.");
+    return;
+  }
+
+  const form = event.currentTarget;
+  const button = $("button[type='submit']", form);
+  const message = $("#sessionCreateMessage");
+
+  hideMessage(message);
+
+  const title = $("#sessionTitle")?.value.trim();
+  const location = $("#sessionLocation")?.value.trim() || "";
+
+  if (!title) {
+    showMessage(message, "Please enter a gallery title.", "error");
+    return;
+  }
+
+  setButtonLoading(button, true, "Creating gallery...");
+
+  try {
+    let created = null;
+    let lastError = null;
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const code = makeSessionCode();
+
+      const { data, error } = await supabaseClient
+        .from("sessions")
+        .insert({
+          photographer_id: state.user.id,
+          session_code: code,
+          title,
+          location,
+          status: "published",
+          photo_count: 0
+        })
+        .select()
+        .single();
+
+      if (!error) {
+        created = data;
+        break;
+      }
+
+      lastError = error;
+      if (!String(error.message).toLowerCase().includes("duplicate")) {
+        throw error;
+      }
+    }
+
+    if (!created) throw lastError || new Error("Could not create gallery.");
+
+    showMessage(
+      message,
+      `Gallery created. Customer code: ${created.session_code}`,
+      "success"
+    );
+
+    form.reset();
+    await loadAdminGalleries();
+    await loadUploadGalleryOptions();
+
+  } catch (error) {
+    console.error("Create gallery:", error);
+    showMessage(message, error.message, "error");
+  } finally {
+    setButtonLoading(button, false);
+  }
+}
+
+async function loadAdminGalleries() {
+  const container = $("#adminGalleryList");
+  if (!container || !state.user) return;
+
+  container.innerHTML = "<p>Loading galleries...</p>";
+
+  const { data, error } = await supabaseClient
+    .from("sessions")
+    .select("*")
+    .eq("photographer_id", state.user.id)
+    .neq("status", "deleted")
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    console.error("Load galleries:", error);
+    container.innerHTML = `<p class="error">${escapeHTML(error.message)}</p>`;
+    return;
+  }
+
+  state.adminGalleries = data || [];
+
+  if (!state.adminGalleries.length) {
+    container.innerHTML = "<p>No galleries created yet.</p>";
+    return;
+  }
+
+  container.innerHTML = state.adminGalleries.map(gallery => `
+    <article class="admin-gallery-card">
+      <div>
+        <h3>${escapeHTML(gallery.title)}</h3>
+        <p>Code: <strong>${escapeHTML(gallery.session_code)}</strong></p>
+        <p>Location: ${escapeHTML(gallery.location || "—")}</p>
+        <p>Status: ${escapeHTML(gallery.status)}</p>
+        <p>Photos: ${Number(gallery.photo_count || 0)}</p>
+      </div>
+      <button type="button" class="button button-secondary"
+        data-copy-code="${escapeHTML(gallery.session_code)}">
+        Copy code
+      </button>
+    </article>
+  `).join("");
+
+  $$("[data-copy-code]", container).forEach(button => {
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.copyCode);
+        showToast("Gallery code copied.");
+      } catch {
+        showToast("Gallery code: " + button.dataset.copyCode);
+      }
+    });
+  });
+}
+
+async function loadUploadGalleryOptions() {
+  const select = $("#uploadSessionSelect");
+  if (!select) return;
+
+  if (!state.adminGalleries.length) {
+    await loadAdminGalleries();
+  }
+
+  select.innerHTML = `<option value="">Select a gallery</option>`;
+
+  state.adminGalleries
+    .filter(gallery => gallery.status === "published")
+    .forEach(gallery => {
+      const option = document.createElement("option");
+      option.value = gallery.id;
+      option.textContent = `${gallery.title} (${gallery.session_code})`;
+      select.appendChild(option);
+    });
+}
+
+/* -------------------- IMAGE PREVIEW GENERATION -------------------- */
+
+function canvasToBlob(canvas, type, quality) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => {
+      if (blob) resolve(blob);
+      else reject(new Error("Could not create image preview."));
+    }, type, quality);
+  });
+}
+
+async function createWatermarkedPreview(file) {
+  if (file.type === "image/heic" || /\.heic$/i.test(file.name)) {
+    throw new Error(
+      `${file.name}: HEIC preview conversion is not supported by this browser. Convert it to JPEG first.`
+    );
+  }
+
+  const bitmap = await createImageBitmap(file);
+
+  const scale = Math.min(1, PREVIEW_MAX_WIDTH / bitmap.width);
+  const width = Math.round(bitmap.width * scale);
+  const height = Math.round(bitmap.height * scale);
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+
+  const context = canvas.getContext("2d");
+  context.drawImage(bitmap, 0, 0, width, height);
+
+  const fontSize = Math.max(22, Math.round(width / 22));
+  context.font = `bold ${fontSize}px Arial`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+
+  context.fillStyle = "rgba(255,255,255,0.68)";
+  context.strokeStyle = "rgba(0,0,0,0.24)";
+  context.lineWidth = Math.max(1, fontSize / 12);
+
+  context.save();
+  context.translate(width / 2, height / 2);
+  context.rotate(-Math.PI / 8);
+
+  const watermark = "STREETFRAME";
+  const spacing = fontSize * 4;
+
+  for (let y = -height; y <= height; y += spacing) {
+    for (let x = -width; x <= width; x += spacing * 2) {
+      context.strokeText(watermark, x, y);
+      context.fillText(watermark, x, y);
+    }
+  }
+
+  context.restore();
+  bitmap.close();
+
+  return await canvasToBlob(canvas, "image/jpeg", PREVIEW_QUALITY);
+}
+
+/* -------------------- PHOTO UPLOAD -------------------- */
+
+async function uploadPhotos(event) {
+  event.preventDefault();
+
+  if (!state.isAdmin || !state.user) {
+    showToast("Please log in first.");
+    return;
+  }
+
+  const form = event.currentTarget;
+  const button = $("button[type='submit']", form);
+  const message = $("#uploadMessage");
+  const sessionId = $("#uploadSessionSelect")?.value;
+  const files = Array.from($("#photoFiles")?.files || []);
+
+  hideMessage(message);
+
+  if (!sessionId) {
+    showMessage(message, "Select a gallery first.", "error");
+    return;
+  }
+
+  if (!files.length) {
+    showMessage(message, "Select at least one photo.", "error");
+    return;
+  }
+
+  const gallery = state.adminGalleries.find(item => item.id === sessionId);
+  if (!gallery) {
+    showMessage(message, "Selected gallery was not found. Refresh and try again.", "error");
+    return;
+  }
+
+  setButtonLoading(button, true, "Uploading photos...");
+
+  let uploadedPaths = [];
+  let insertedPhotos = [];
+
+  try {
+    const { data: existingPhotos, error: existingError } = await supabaseClient
+      .from("photos")
+      .select("display_order")
+      .eq("session_id", sessionId)
+      .neq("status", "deleted");
+
+    if (existingError) throw existingError;
+
+    let order = (existingPhotos || []).reduce(
+      (max, photo) => Math.max(max, Number(photo.display_order || 0)),
+      0
+    );
+
+    for (let index = 0; index < files.length; index++) {
+      const file = files[index];
+
+      if (!file.type.startsWith("image/")) {
+        throw new Error(`${file.name} is not a supported image.`);
+      }
+
+      if (file.size > 25 * 1024 * 1024) {
+        throw new Error(`${file.name} exceeds the 25 MB file limit.`);
+      }
+
+      const photoId = crypto.randomUUID();
+      const originalPath =
+        `${state.user.id}/${sessionId}/${photoId}-original.${getExtension(file.name)}`;
+      const previewPath =
+        `${state.user.id}/${sessionId}/${photoId}-preview.jpg`;
+
+      showMessage(
+        message,
+        `Uploading ${index + 1} of ${files.length}: ${file.name}`,
+        "info"
+      );
+
+      const { error: originalError } = await supabaseClient.storage
+        .from(ORIGINALS_BUCKET)
+        .upload(originalPath, file, {
+          contentType: file.type,
+          upsert: false
+        });
+
+      if (originalError) throw originalError;
+      uploadedPaths.push({ bucket: ORIGINALS_BUCKET, path: originalPath });
+
+      const previewBlob = await createWatermarkedPreview(file);
+
+      const { error: previewError } = await supabaseClient.storage
+        .from(PREVIEWS_BUCKET)
+        .upload(previewPath, previewBlob, {
+          contentType: "image/jpeg",
+          upsert: false
+        });
+
+      if (previewError) throw previewError;
+      uploadedPaths.push({ bucket: PREVIEWS_BUCKET, path: previewPath });
+
+      order++;
+
+      insertedPhotos.push({
+        id: photoId,
+        session_id: sessionId,
+        photographer_id: state.user.id,
+        original_path: originalPath,
+        preview_path: previewPath,
+        file_name: file.name,
+        file_size: file.size,
+        mime_type: file.type,
+        display_order: order,
+        status: "ready"
+      });
+    }
+
+    const { error: insertError } = await supabaseClient
+      .from("photos")
+      .insert(insertedPhotos);
+
+    if (insertError) throw insertError;
+
+    const { error: countError } = await supabaseClient
+      .from("sessions")
+      .update({
+        photo_count: (existingPhotos?.length || 0) + insertedPhotos.length
+      })
+      .eq("id", sessionId);
+
+    if (countError) {
+      console.warn("Photo count update failed:", countError);
+    }
+
+    showMessage(
+      message,
+      `Successfully uploaded ${insertedPhotos.length} photos to ${gallery.title}.`,
+      "success"
+    );
+
+    form.reset();
+    await loadAdminGalleries();
+    await loadUploadGalleryOptions();
+    await loadAdminPhotoGrid(sessionId);
+
+  } catch (error) {
+    console.error("Photo upload:", error);
+
+    if (insertedPhotos.length === 0 && uploadedPaths.length) {
+      for (const item of uploadedPaths) {
+        try {
+          await supabaseClient.storage.from(item.bucket).remove([item.path]);
+        } catch (cleanupError) {
+          console.warn("Storage cleanup failed:", cleanupError);
+        }
+      }
+    }
+
+    showMessage(message, error.message || "Photo upload failed.", "error");
+  } finally {
+    setButtonLoading(button, false);
+  }
+}
+
+function getExtension(filename) {
+  const parts = filename.split(".");
+  const extension = parts.length > 1 ? parts.pop().toLowerCase() : "jpg";
+  return /^[a-z0-9]{1,8}$/.test(extension) ? extension : "jpg";
+}
+
+/* -------------------- ADMIN PHOTO GRID -------------------- */
+
+async function loadAdminPhotoGrid(sessionId) {
+  const container = $("#adminPhotoGrid");
+  if (!container || !sessionId || !state.user) return;
+
+  container.innerHTML = "<p>Loading photos...</p>";
+
+  const { data, error } = await supabaseClient
+    .from("photos")
+    .select("*")
+    .eq("session_id", sessionId)
+    .neq("status", "deleted")
+    .order("display_order", { ascending: true });
+
+  if (error) {
+    container.innerHTML = `<p class="error">${escapeHTML(error.message)}</p>`;
+    return;
+  }
+
+  state.adminPhotos = data || [];
+
+  if (!state.adminPhotos.length) {
+    container.innerHTML = "<p>No photos in this gallery yet.</p>";
+    return;
+  }
+
+  const cards = await Promise.all(state.adminPhotos.map(async photo => {
+    const { data: signed, error: signedError } = await supabaseClient.storage
+      .from(PREVIEWS_BUCKET)
+      .createSignedUrl(photo.preview_path, SIGNED_URL_SECONDS);
+
+    const imageUrl = signedError ? "" : signed?.signedUrl;
+
+    return `
+      <article class="admin-photo-card">
+        ${imageUrl
+          ? `<img src="${escapeHTML(imageUrl)}" alt="${escapeHTML(photo.file_name)}" loading="lazy">`
+          : `<div class="photo-placeholder">Preview unavailable</div>`}
+        <p>${escapeHTML(photo.file_name)}</p>
+        <small>${escapeHTML(photo.status)}</small>
+      </article>
+    `;
+  }));
+
+  container.innerHTML = cards.join("");
+}
+
+/* -------------------- CUSTOMER GALLERY ACCESS -------------------- */
+
+async function openCustomerGallery(event) {
+  event.preventDefault();
+
+  const form = event.currentTarget;
+  const button = $("button[type='submit']", form);
+  const message = $("#galleryAccessMessage");
+  const code = $("#galleryCode")?.value.trim().toUpperCase();
+
+  hideMessage(message);
+
+  if (!code) {
+    showMessage(message, "Enter your gallery code.", "error");
+    return;
+  }
+
+  setButtonLoading(button, true, "Finding your photos...");
+
+  try {
+    const result = await callEdgeFunction("get-gallery", {
+      code: code
+    });
+
+    if (!result.session) {
+      throw new Error("Gallery not found.");
+    }
+
+    state.currentGallery = result.session;
+    state.galleryPhotos = Array.isArray(result.photos) ? result.photos : [];
+    state.selectedPhotoIds.clear();
+    state.selectedPackage = null;
+    state.currentOrderId = null;
+
+    renderCustomerGallery();
+
+    const content = $("#customerGalleryContent");
+    if (content) {
+      content.hidden = false;
+      content.style.display = "block";
+    }
+
+    showMessage(
+      message,
+      state.galleryPhotos.length
+        ? `Found ${state.galleryPhotos.length} photos.`
+        : "This gallery does not contain any available photos yet.",
+      state.galleryPhotos.length ? "success" : "info"
+    );
+
+    content?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+  } catch (error) {
+    console.error("Gallery request failed:", error);
+
+    const explanation = error.message || "Could not load this gallery.";
+    showMessage(message, explanation, "error");
+
+  } finally {
+    setButtonLoading(button, false);
+  }
+}
+
+/* -------------------- CUSTOMER GALLERY DISPLAY -------------------- */
+
+function getPhotoPreviewUrl(photo) {
+  return (
+    photo.preview_url ||
+    photo.previewUrl ||
+    photo.signed_url ||
+    photo.signedUrl ||
+    photo.url ||
+    ""
+  );
+}
+
+function renderCustomerGallery() {
+  const gallery = state.currentGallery;
+  const grid = $("#customerPhotoGrid");
+
+  if (!gallery || !grid) return;
+
+  const title = $("#customerGalleryTitle");
+  const location = $("#customerGalleryLocation");
+  const code = $("#customerGalleryCode");
+  const count = $("#customerPhotoCount");
+
+  if (title) title.textContent = gallery.title || "Your Gallery";
+  if (location) location.textContent = gallery.location || "";
+  if (code) code.textContent = gallery.session_code || gallery.code || "";
+  if (count) count.textContent = state.galleryPhotos.length;
+
+  if (!state.galleryPhotos.length) {
+    grid.innerHTML = "<p>No photos are available in this gallery yet.</p>";
+    updateSelectionDisplay();
+    return;
+  }
+
+  grid.innerHTML = state.galleryPhotos.map(photo => {
+    const photoId = String(photo.id);
+    const imageUrl = getPhotoPreviewUrl(photo);
+    const selected = state.selectedPhotoIds.has(photoId);
+
+    return `
+      <button type="button"
+        class="customer-photo ${selected ? "selected" : ""}"
+        data-photo-id="${escapeHTML(photoId)}"
+        aria-pressed="${selected}">
+        ${imageUrl
+          ? `<img src="${escapeHTML(imageUrl)}" alt="Street photo" loading="lazy">`
+          : `<div class="photo-placeholder">Preview unavailable</div>`}
+        <span class="photo-selection-indicator">${selected ? "✓" : "+"}</span>
+      </button>
+    `;
+  }).join("");
+
+  $$("[data-photo-id]", grid).forEach(button => {
+    button.addEventListener("click", () => {
+      togglePhotoSelection(button.dataset.photoId);
+    });
+  });
+
+  updateSelectionDisplay();
+}
+
+function togglePhotoSelection(photoId) {
+  if (state.selectedPhotoIds.has(photoId)) {
+    state.selectedPhotoIds.delete(photoId);
+  } else {
+    state.selectedPhotoIds.add(photoId);
+  }
+
+  const button = $(`[data-photo-id="${CSS.escape(photoId)}"]`, $("#customerPhotoGrid"));
+  if (button) {
+    const selected = state.selectedPhotoIds.has(photoId);
+    button.classList.toggle("selected", selected);
+    button.setAttribute("aria-pressed", String(selected));
+    const indicator = $(".photo-selection-indicator", button);
+    if (indicator) indicator.textContent = selected ? "✓" : "+";
+  }
+
+  updateSelectionDisplay();
+}
+
+function updateSelectionDisplay() {
+  const selectedCount = $("#selectedPhotoCount");
+  if (selectedCount) {
+    selectedCount.textContent = state.selectedPhotoIds.size;
+  }
+
+  const clearButton = $("#clearPhotoSelection");
+  if (clearButton) {
+    clearButton.disabled = state.selectedPhotoIds.size === 0;
+  }
+
+  updatePackageSelection();
+}
+
+function clearPhotoSelection() {
+  state.selectedPhotoIds.clear();
+  state.selectedPackage = null;
+
+  $$(".customer-photo").forEach(button => {
+    button.classList.remove("selected");
+    button.setAttribute("aria-pressed", "false");
+    const indicator = $(".photo-selection-indicator", button);
+    if (indicator) indicator.textContent = "+";
+  });
+
+  updateSelectionDisplay();
+}
+
+/* -------------------- CUSTOMER PACKAGES -------------------- */
+
+function selectPackage(packageKey) {
+  if (!PACKAGES[packageKey]) return;
+
+  state.selectedPackage = packageKey;
+  updatePackageSelection();
+
+  const message = $("#checkoutMessage");
+  hideMessage(message);
+}
+
+function updatePackageSelection() {
+  $$("[data-package]").forEach(card => {
+    const selected = card.dataset.package === state.selectedPackage;
+    card.classList.toggle("selected", selected);
+    card.setAttribute("aria-pressed", String(selected));
+  });
+
+  const button = $("#createCustomerOrder");
+  if (button) {
+    button.disabled = !state.selectedPackage;
+  }
+}
+
+function validatePackageSelection() {
+  const key = state.selectedPackage;
+  const packageInfo = PACKAGES[key];
+
+  if (!packageInfo) {
+    throw new Error("Please choose a package.");
+  }
+
+  const availableIds = state.galleryPhotos.map(photo => String(photo.id));
+
+  if (!availableIds.length) {
+    throw new Error("There are no photos available to purchase.");
+  }
+
+  if (key === "50") {
+    return availableIds;
+  }
+
+  const selected = Array.from(state.selectedPhotoIds);
+
+  if (selected.length !== packageInfo.photos) {
+    throw new Error(
+      `Please select exactly ${packageInfo.photos} photo(s) for this package.`
+    );
+  }
+
+  if (selected.some(id => !availableIds.includes(id))) {
+    throw new Error("Your selection contains an invalid photo.");
+  }
+
+  return selected;
+}
+
+/* -------------------- CUSTOMER ORDER / SUMUP -------------------- */
+
+async function createCustomerOrder() {
+  const button = $("#createCustomerOrder");
+  const message = $("#checkoutMessage");
+
+  hideMessage(message);
+
+  try {
+    if (!state.currentGallery) {
+      throw new Error("Open a gallery first.");
+    }
+
+    const photoIds = validatePackageSelection();
+    const packageKey = state.selectedPackage;
+    const customerEmail = $("#customerEmail")?.value.trim() || "";
+
+    setButtonLoading(button, true, "Preparing payment...");
+
+    const result = await callEdgeFunction("manage-orders", {
+      action: "create-order",
+      sessionCode:
+        state.currentGallery.session_code ||
+        state.currentGallery.code,
+      package: packageKey,
+      photoIds,
+      customerEmail
+    });
+
+    if (!result.orderId) {
+      throw new Error("The server did not return an order reference.");
+    }
+
+    const paymentUrl =
+      result.paymentUrl ||
+      result.payment_url ||
+      SUMUP_LINKS[packageKey];
+
+    if (!paymentUrl) {
+      throw new Error("The payment link is unavailable.");
+    }
+
+    state.currentOrderId = result.orderId;
+    try {
+      localStorage.setItem("streetframe_last_order_id", result.orderId);
+    } catch (storageError) {
+      console.warn("Could not save order reference locally:", storageError);
+    }
+    showCustomerOrderReference(result.orderId);
+
+    showMessage(
+      message,
+      `Order created. Your order reference is ${result.orderId}. Keep it, complete payment on SumUp, then return to this page to access your photos after manual payment confirmation.`,
+      "success"
+    );
+
+    window.location.assign(paymentUrl);
+
+  } catch (error) {
+    console.error("Create order:", error);
+    showMessage(message, error.message || "Could not create your order.", "error");
+    setButtonLoading(button, false);
+  }
+}
+
+/* -------------------- CUSTOMER DOWNLOADS -------------------- */
+
+function showCustomerOrderReference(orderId) {
+  const section = $("#customerOrderSection");
+  const button = $("#downloadPurchasedPhotos");
+  if (!section || !button) return;
+
+  section.hidden = false;
+  let input = $("#customerOrderReference");
+
+  if (!input) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "form-group order-reference-entry";
+    const label = document.createElement("label");
+    label.htmlFor = "customerOrderReference";
+    label.textContent = "Order reference";
+    input = document.createElement("input");
+    input.id = "customerOrderReference";
+    input.type = "text";
+    input.autocomplete = "off";
+    input.placeholder = "Paste your order reference";
+    wrapper.append(label, input);
+    button.parentNode.insertBefore(wrapper, button);
+  }
+
+  input.value = orderId || "";
+  const message = $("#downloadMessage");
+  if (orderId && message) {
+    showMessage(message, `Keep this order reference: ${orderId}. After payment is confirmed, return here and select Access my downloads.`, "info");
+  }
+}
+
+function restoreCustomerOrderReference() {
+  try {
+    const orderId = localStorage.getItem("streetframe_last_order_id");
+    if (orderId) showCustomerOrderReference(orderId);
+  } catch (error) {
+    console.warn("Could not restore the saved order reference:", error);
+  }
+}
+
+async function requestCustomerDownloads(orderId) {
+  const message = $("#downloadMessage");
+  const button = $("#downloadPurchasedPhotos");
+
+  hideMessage(message);
+
+  if (!orderId) {
+    showMessage(message, "Enter your order reference.", "error");
+    return;
+  }
+
+  setButtonLoading(button, true, "Checking payment...");
+
+  try {
+    const result = await callEdgeFunction("manage-orders", {
+      action: "get-downloads",
+      orderId
+    });
+
+    const downloads = result.downloads || result.photos || [];
+
+    if (!downloads.length) {
+      throw new Error("No downloadable photos were returned.");
+    }
+
+    const container = $("#downloadList");
+
+    if (container) {
+      container.innerHTML = downloads.map((item, index) => {
+        const url = item.signedUrl || item.signed_url || item.downloadUrl || item.download_url || item.url;
+        const name = item.fileName || item.file_name || item.filename || `Photo ${index + 1}`;
+
+        if (!url) return "";
+
+        return `
+          <p>
+            <a href="${escapeHTML(url)}" target="_blank" rel="noopener">
+              Download ${escapeHTML(name)}
+            </a>
+          </p>
+        `;
+      }).join("");
+    }
+
+    showMessage(
+      message,
+      "Payment confirmed. Your original photos are ready to download.",
+      "success"
+    );
+
+  } catch (error) {
+    console.error("Customer downloads:", error);
+    showMessage(message, error.message, "error");
+  } finally {
+    setButtonLoading(button, false);
+  }
+}
+
+/* -------------------- ADMIN DASHBOARD -------------------- */
+
+async function loadAdminDashboard() {
+  if (!state.isAdmin) return;
+
+  await Promise.allSettled([
+    loadAdminGalleries(),
+    loadUploadGalleryOptions(),
+    loadAdminOrders()
+  ]);
+
+  const selectedGallery = $("#uploadSessionSelect")?.value;
+  if (selectedGallery) {
+    await loadAdminPhotoGrid(selectedGallery);
+  }
+}
+
+function setupAdminTabs() {
+  $$("[data-admin-tab]").forEach(tab => {
+    tab.addEventListener("click", async () => {
+      const target = tab.dataset.adminTab;
+
+      $$("[data-admin-tab]").forEach(item => {
+        item.classList.toggle("active", item === tab);
+      });
+
+      $$("[data-admin-panel]").forEach(panel => {
+        panel.classList.toggle(
+          "active",
+          panel.dataset.adminPanel === target
+        );
+      });
+
+      if (target === "galleries") {
+        await loadAdminGalleries();
+      }
+
+      if (target === "upload") {
+        await loadUploadGalleryOptions();
+        const sessionId = $("#uploadSessionSelect")?.value;
+        if (sessionId) await loadAdminPhotoGrid(sessionId);
+      }
+
+      if (target === "orders") {
+        await loadAdminOrders();
+      }
+    });
+  });
+}
+
+/* -------------------- ADMIN ORDERS -------------------- */
+
+async function loadAdminOrders() {
+  const container = $("#adminOrdersList");
+  if (!container || !state.isAdmin) return;
+
+  container.innerHTML = "<p>Loading orders...</p>";
+
+  try {
+    const result = await callAdminFunction("admin-list-orders");
+    state.adminOrders = result.orders || [];
+
+    if (!state.adminOrders.length) {
+      container.innerHTML = "<p>No customer orders yet.</p>";
+      return;
+    }
+
+    container.innerHTML = state.adminOrders.map(order => {
+      const paid = order.payment_status === "paid";
+      const items = order.items || order.order_items || [];
+
+      return `
+        <article class="admin-order-card">
+          <h3>Order ${escapeHTML(order.id)}</h3>
+          <p>Customer: ${escapeHTML(order.customer_email || "Not provided")}</p>
+          <p>Total: €${(Number(order.total_cents || 0) / 100).toFixed(2)}</p>
+          <p>Payment: <strong>${escapeHTML(order.payment_status || "pending")}</strong></p>
+          <p>Fulfillment: ${escapeHTML(order.fulfillment_status || "pending")}</p>
+          <p>Created: ${escapeHTML(formatDate(order.created_at))}</p>
+          <p>Items: ${items.length}</p>
+          ${paid
+            ? `<span class="order-paid-label">Payment confirmed</span>`
+            : `<button type="button" data-confirm-order="${escapeHTML(order.id)}">
+                 Confirm SumUp payment
+               </button>`}
+        </article>
+      `;
+    }).join("");
+
+    $$("[data-confirm-order]", container).forEach(button => {
+      button.addEventListener("click", () => {
+        confirmAdminOrder(button.dataset.confirmOrder, button);
+      });
+    });
+
+  } catch (error) {
+    console.error("Admin orders:", error);
+    container.innerHTML = `<p class="error">${escapeHTML(error.message)}</p>`;
+  }
+}
+
+async function confirmAdminOrder(orderId, button) {
+  const confirmed = window.confirm(
+    "Have you personally checked SumUp and confirmed that this exact order has been paid?"
+  );
+
+  if (!confirmed) return;
+
+  const providerReference = window.prompt(
+    "Enter the SumUp transaction reference (recommended):",
+    ""
+  ) || "";
+
+  const verificationNote = window.prompt(
+    "Optional verification note:",
+    "Manually verified in SumUp"
+  ) || "";
+
+  setButtonLoading(button, true, "Confirming...");
+
+  try {
+    await callAdminFunction("admin-confirm-order", {
+      orderId,
+      providerReference,
+      verificationNote
+    });
+
+    showToast("Order payment confirmation submitted.");
+    await loadAdminOrders();
+
+  } catch (error) {
+    console.error("Confirm payment:", error);
+    alert("Could not confirm payment: " + error.message);
+    setButtonLoading(button, false);
+  }
+}
+
+/* -------------------- EVENT LISTENERS -------------------- */
+
+function setupEventListeners() {
+  $("#adminLoginForm")?.addEventListener("submit", loginAdmin);
+  $("#adminLogoutButton")?.addEventListener("click", logoutAdmin);
+
+  $("#sessionCreateForm")?.addEventListener("submit", createGallery);
+  $("#uploadPhotoForm")?.addEventListener("submit", uploadPhotos);
+
+  $("#uploadSessionSelect")?.addEventListener("change", async event => {
+    await loadAdminPhotoGrid(event.target.value);
+  });
+
+  $("#galleryAccessForm")?.addEventListener("submit", openCustomerGallery);
+
+  $("#clearPhotoSelection")?.addEventListener("click", clearPhotoSelection);
+
+  $$("[data-package]").forEach(card => {
+    card.addEventListener("click", () => {
+      selectPackage(card.dataset.package);
+    });
+  });
+
+  $("#createCustomerOrder")?.addEventListener("click", createCustomerOrder);
+
+  $("#downloadPurchasedPhotos")?.addEventListener("click", () => {
+    requestCustomerDownloads($("#customerOrderReference")?.value.trim());
+  });
+
+  $("#refreshSessionsButton")?.addEventListener("click", loadAdminGalleries);
+  $("#refreshOrdersButton")?.addEventListener("click", loadAdminOrders);
+
+  setupAdminTabs();
+}
+
+/* -------------------- APP INITIALIZATION -------------------- */
+
+async function initializeStreetframe() {
+  const year = $("#current-year");
+  if (year) year.textContent = new Date().getFullYear();
+
+  setupNavigation();
+  setupEventListeners();
+  restoreCustomerOrderReference();
+
+  await restoreAuthentication();
+
+  console.log("STREETFRAME initialized.");
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initializeStreetframe);
+} else {
+  initializeStreetframe();
+}
+
+/* -------------------- AUTH STATE CHANGES -------------------- */
+
+supabaseClient.auth.onAuthStateChange(async (event, session) => {
+  if (event === "SIGNED_OUT") {
+    state.user = null;
+    state.isAdmin = false;
+    return;
+  }
+
+  if (session?.user) {
+    state.user = session.user;
+  }
+});
