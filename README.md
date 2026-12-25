@@ -1,4 +1,4 @@
-# STREETFRAMEE — Cloudflare Worker + Static Assets
+# STREETFRAMEE — Cloudflare Worker + Static Assets.
 
 This repository is configured for Cloudflare Workers Builds with Wrangler.
 
