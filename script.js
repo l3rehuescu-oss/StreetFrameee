@@ -473,7 +473,10 @@ async function createGallery(event) {
           title,
           location,
           status: "published",
-          photo_count: 0
+          photo_count: 0,
+          expires_at: $("#sessionExpiry")?.value
+            ? new Date(`${$("#sessionExpiry").value}T23:59:59`).toISOString()
+            : null
         })
         .select()
         .single();
@@ -891,6 +894,11 @@ async function openCustomerGallery(event) {
     state.selectedPhotoIds.clear();
     state.selectedPackage = null;
     state.currentOrderId = null;
+    try {
+      state.currentOrderId = localStorage.getItem("streetframe_last_order_id");
+    } catch (storageError) {
+      console.warn("Could not read the saved order reference:", storageError);
+    }
 
     renderCustomerGallery();
 
@@ -948,7 +956,13 @@ function renderCustomerGallery() {
   if (title) title.textContent = gallery.title || "Your Gallery";
   if (location) location.textContent = gallery.location || "";
   if (code) code.textContent = gallery.session_code || gallery.code || "";
-  if (count) count.textContent = state.galleryPhotos.length;
+  if (count) count.textContent = `${state.galleryPhotos.length} photos`;
+
+  const orderSection = $("#customerOrderSection");
+  if (orderSection) {
+    orderSection.hidden = false;
+    showCustomerOrderReference(state.currentOrderId || $("#customerOrderReference")?.value || "");
+  }
 
   if (!state.galleryPhotos.length) {
     grid.innerHTML = "<p>No photos are available in this gallery yet.</p>";
@@ -1005,7 +1019,7 @@ function togglePhotoSelection(photoId) {
 function updateSelectionDisplay() {
   const selectedCount = $("#selectedPhotoCount");
   if (selectedCount) {
-    selectedCount.textContent = state.selectedPhotoIds.size;
+    selectedCount.textContent = `${state.selectedPhotoIds.size} selected`;
   }
 
   const clearButton = $("#clearPhotoSelection");
@@ -1047,6 +1061,14 @@ function updatePackageSelection() {
     const selected = card.dataset.package === state.selectedPackage;
     card.classList.toggle("selected", selected);
     card.setAttribute("aria-pressed", String(selected));
+
+    // A package is unavailable when the gallery has fewer photos than it needs.
+    const needed = PACKAGES[card.dataset.package]?.photos;
+    const available = state.galleryPhotos.length;
+    const unavailable = available === 0 || (needed !== null && needed > available);
+    card.disabled = unavailable;
+    card.style.opacity = unavailable ? "0.4" : "";
+    card.title = unavailable ? "Not enough photos in this gallery" : "";
   });
 
   const button = $("#createCustomerOrder");
@@ -1326,6 +1348,9 @@ async function loadAdminOrders() {
       return `
         <article class="admin-order-card">
           <h3>Order ${escapeHTML(order.id)}</h3>
+          <p>Gallery: ${escapeHTML(order.sessions?.title || "—")} (${escapeHTML(order.sessions?.session_code || "—")})</p>
+          <p>Package: ${escapeHTML(items[0]?.package_type || "—")}</p>
+          <p>Photos: ${escapeHTML(items.map(item => item.photos?.file_name).filter(Boolean).join(", ") || "—")}</p>
           <p>Customer: ${escapeHTML(order.customer_email || "Not provided")}</p>
           <p>Total: €${(Number(order.total_cents || 0) / 100).toFixed(2)}</p>
           <p>Payment: <strong>${escapeHTML(order.payment_status || "pending")}</strong></p>
