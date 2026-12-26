@@ -983,7 +983,7 @@ function renderCustomerGallery() {
         ${imageUrl
           ? `<img src="${escapeHTML(imageUrl)}" alt="Street photo" loading="lazy">`
           : `<div class="photo-placeholder">Preview unavailable</div>`}
-        <span class="photo-selection-indicator">${selected ? "✓" : "+"}</span>
+        <span class="photo-selection-indicator">${selected ? "✓ Selected" : "+ Select"}</span>
       </button>
     `;
   }).join("");
@@ -998,22 +998,72 @@ function renderCustomerGallery() {
 }
 
 function togglePhotoSelection(photoId) {
+  const packageInfo = PACKAGES[state.selectedPackage];
+
+  if (!packageInfo) {
+    showToast("Choose a package first.");
+    $(".package-step")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+
+  if (packageInfo.photos === null) {
+    showToast("Full session already includes every photo.");
+    return;
+  }
+
   if (state.selectedPhotoIds.has(photoId)) {
     state.selectedPhotoIds.delete(photoId);
+  } else if (packageInfo.photos === 1) {
+    state.selectedPhotoIds.clear();
+    state.selectedPhotoIds.add(photoId);
+  } else if (state.selectedPhotoIds.size >= packageInfo.photos) {
+    showToast(`This package includes ${packageInfo.photos} photos. Tap a selected photo to remove it.`);
+    return;
   } else {
     state.selectedPhotoIds.add(photoId);
   }
 
-  const button = $(`[data-photo-id="${CSS.escape(photoId)}"]`, $("#customerPhotoGrid"));
-  if (button) {
-    const selected = state.selectedPhotoIds.has(photoId);
+  updateSelectionDisplay();
+}
+
+function paintSelection() {
+  $$(".customer-photo").forEach(button => {
+    const selected = state.selectedPhotoIds.has(button.dataset.photoId);
     button.classList.toggle("selected", selected);
     button.setAttribute("aria-pressed", String(selected));
     const indicator = $(".photo-selection-indicator", button);
-    if (indicator) indicator.textContent = selected ? "✓" : "+";
+    if (indicator) indicator.textContent = selected ? "✓ Selected" : "+ Select";
+  });
+}
+
+function updateSelectionSummary() {
+  const packageInfo = PACKAGES[state.selectedPackage];
+  const count = state.selectedPhotoIds.size;
+  const title = $("#selectionBarTitle");
+  const status = $("#selectionBarStatus");
+  const hint = $("#selectionHint");
+  let ready = false;
+  let text = "Choose a package to start";
+  let help = "Choose a package first.";
+
+  if (packageInfo?.photos === null) {
+    ready = count > 0;
+    text = `All ${count} photos included`;
+    help = "Every photo in this gallery is included.";
+  } else if (packageInfo) {
+    ready = count === packageInfo.photos;
+    text = `${count} of ${packageInfo.photos} selected${ready ? " ✓" : ""}`;
+    help = `Tap exactly ${packageInfo.photos} photo(s).`;
   }
 
-  updateSelectionDisplay();
+  if (title) title.textContent = packageInfo ? `${packageInfo.label} · €${packageInfo.price}` : "No package selected";
+  if (status) status.textContent = text;
+  if (hint) hint.textContent = help;
+
+  const barButton = $("#selectionBarButton");
+  if (barButton) barButton.disabled = !ready;
+  const payButton = $("#createCustomerOrder");
+  if (payButton) payButton.disabled = !ready;
 }
 
 function updateSelectionDisplay() {
@@ -1027,7 +1077,9 @@ function updateSelectionDisplay() {
     clearButton.disabled = state.selectedPhotoIds.size === 0;
   }
 
+  paintSelection();
   updatePackageSelection();
+  updateSelectionSummary();
 }
 
 function clearPhotoSelection() {
@@ -1049,8 +1101,19 @@ function clearPhotoSelection() {
 function selectPackage(packageKey) {
   if (!PACKAGES[packageKey]) return;
 
+  const previous = PACKAGES[state.selectedPackage];
   state.selectedPackage = packageKey;
-  updatePackageSelection();
+  const limit = PACKAGES[packageKey].photos;
+
+  if (limit === null) {
+    state.selectedPhotoIds = new Set(state.galleryPhotos.map(photo => String(photo.id)));
+  } else if (previous && previous.photos === null) {
+    state.selectedPhotoIds.clear();
+  } else {
+    state.selectedPhotoIds = new Set(Array.from(state.selectedPhotoIds).slice(0, limit));
+  }
+
+  updateSelectionDisplay();
 
   const message = $("#checkoutMessage");
   hideMessage(message);
@@ -1438,6 +1501,9 @@ function setupEventListeners() {
   });
 
   $("#createCustomerOrder")?.addEventListener("click", createCustomerOrder);
+  $("#selectionBarButton")?.addEventListener("click", () => {
+    $("#checkoutPanel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
 
   $("#downloadPurchasedPhotos")?.addEventListener("click", () => {
     requestCustomerDownloads($("#customerOrderReference")?.value.trim());

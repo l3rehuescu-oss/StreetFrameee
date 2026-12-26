@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=selection-20261226">
 </head>
 
 <body>
@@ -286,26 +286,11 @@
             </div>
           </div>
 
-          <div id="customerPhotoGrid" class="photo-grid"></div>
-
-          <div class="gallery-selection-actions">
-            <button type="button"
-                    id="clearPhotoSelection"
-                    class="button button-secondary">
-              Clear selection
-            </button>
-          </div>
-
-
-          <!-- PACKAGE SELECTION -->
-          <section class="checkout-section">
-
+          <section class="checkout-section package-step">
             <div class="section-heading">
-              <p class="eyebrow">YOUR COLLECTION</p>
+              <p class="eyebrow">STEP 1</p>
               <h2>Choose your package</h2>
-              <p>Select the package you want to purchase.</p>
             </div>
-
             <div class="package-grid">
 
               <button type="button"
@@ -341,7 +326,35 @@
               </button>
 
             </div>
+          </section>
 
+          <div class="step-heading">
+            <p class="eyebrow">STEP 2</p>
+            <h2>Select your photos</h2>
+            <p id="selectionHint">Choose a package first.</p>
+          </div>
+
+          <div id="customerPhotoGrid" class="photo-grid"></div>
+
+          <div class="gallery-selection-actions">
+            <button type="button"
+                    id="clearPhotoSelection"
+                    class="button button-secondary">
+              Clear selection
+            </button>
+          </div>
+
+
+          <div class="selection-bar">
+            <div>
+              <strong id="selectionBarTitle">No package selected</strong>
+              <span id="selectionBarStatus">Choose a package to start</span>
+            </div>
+            <button type="button" id="selectionBarButton" class="button button-primary" disabled>Continue</button>
+          </div>
+
+          <!-- CHECKOUT (STEP 3) -->
+          <section class="checkout-section">
 
             <!-- CHECKOUT -->
             <div id="checkoutPanel" class="checkout-panel">
@@ -777,7 +790,7 @@
 
   <!-- SCRIPTS -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="script.js?v=direct-supabase-20261225"></script>
+  <script src="script.js?v=selection-20261226"></script>
 
 </body>
 </html>
