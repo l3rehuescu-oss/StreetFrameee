@@ -547,12 +547,19 @@ async function loadAdminGalleries() {
         <p>Status: ${escapeHTML(gallery.status)}</p>
         <p>Photos: ${Number(gallery.photo_count || 0)}</p>
       </div>
-      <button type="button" class="button button-secondary"
-        data-copy-code="${escapeHTML(gallery.session_code)}">
-        Copy code
-      </button>
+      <div class="sf-card-actions">
+        ${gallery.status === "published" ? `
+        <button type="button" class="button button-primary"
+          data-add-photos="${escapeHTML(gallery.id)}">Add photos</button>
+        <button type="button" class="button button-secondary"
+          data-show-code="${escapeHTML(gallery.id)}">Show QR code</button>` : ""}
+        <button type="button" class="button button-secondary"
+          data-copy-code="${escapeHTML(gallery.session_code)}">Copy code</button>
+      </div>
     </article>
   `).join("");
+
+  bindQuickActions(container);
 
   $$("[data-copy-code]", container).forEach(button => {
     button.addEventListener("click", async () => {
@@ -912,7 +919,7 @@ async function openCustomerGallery(event) {
       message,
       state.galleryPhotos.length
         ? `Found ${state.galleryPhotos.length} photos.`
-        : "This gallery does not contain any available photos yet.",
+        : "Your photos are not here yet. Please open your link again a little later.",
       state.galleryPhotos.length ? "success" : "info"
     );
 
@@ -965,7 +972,7 @@ function renderCustomerGallery() {
   }
 
   if (!state.galleryPhotos.length) {
-    grid.innerHTML = "<p>No photos are available in this gallery yet.</p>";
+    grid.innerHTML = "<p>Your photos are not here yet. Please open your link again a little later.</p>";
     updateSelectionDisplay();
     return;
   }
@@ -1646,6 +1653,259 @@ function setupEventListeners() {
   setupAdminTabs();
 }
 
+/* -------------------- QUICK CLIENT (NEW CLIENT + QR) -------------------- */
+
+const QR_LIBRARY_URL =
+  "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js";
+
+function customerLink(code) {
+  return `${window.location.origin}/?code=${encodeURIComponent(code)}#customer-gallery`;
+}
+
+// A link from the QR code opens the customer's gallery without typing anything.
+function openGalleryFromLink() {
+  const code = new URLSearchParams(window.location.search).get("code");
+  const input = $("#galleryCode");
+  if (!code || !input) return;
+  navigateTo("customer-gallery", false);
+  input.value = code.trim().toUpperCase();
+  $("#galleryAccessForm")?.requestSubmit();
+}
+
+let qrLibrary = null;
+
+function loadQrLibrary() {
+  if (window.qrcode) return Promise.resolve();
+  if (!qrLibrary) {
+    qrLibrary = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = QR_LIBRARY_URL;
+      script.onload = resolve;
+      script.onerror = () => {
+        qrLibrary = null;
+        script.remove();
+        reject(new Error("QR library did not load."));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return qrLibrary;
+}
+
+async function showClientCard(gallery) {
+  $("#sfClientCard")?.remove();
+
+  const link = customerLink(gallery.session_code);
+  const card = document.createElement("div");
+  card.id = "sfClientCard";
+  card.className = "sf-overlay";
+  card.setAttribute("role", "dialog");
+  card.setAttribute("aria-modal", "true");
+  card.innerHTML = `
+    <div class="sf-sheet">
+      <p class="sf-title">${escapeHTML(gallery.title)}</p>
+      <p class="sf-hint">Scan or photograph this screen. Your photos will appear here after editing.</p>
+      <div class="sf-qr">Loading QR code...</div>
+      <p class="sf-hint">Or enter this code on the website</p>
+      <p class="sf-code">${escapeHTML(gallery.session_code)}</p>
+      <button type="button" class="button button-primary" data-sf="close">Done, I will add photos later</button>
+      <button type="button" class="button button-secondary" data-sf="share">Send link</button>
+      <button type="button" class="button button-secondary" data-sf="add">Add photos now</button>
+    </div>`;
+  document.body.appendChild(card);
+
+  $("[data-sf='close']", card).addEventListener("click", () => card.remove());
+  $("[data-sf='add']", card).addEventListener("click", () => {
+    addPhotosTo(gallery.id);
+  });
+  $("[data-sf='share']", card).addEventListener("click", async () => {
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "Your STREETFRAME photos", url: link });
+      } else {
+        await navigator.clipboard.writeText(link);
+        showToast("Link copied.");
+      }
+    } catch (error) {
+      if (error.name !== "AbortError") window.prompt("Copy this link:", link);
+    }
+  });
+
+  const box = $(".sf-qr", card);
+  try {
+    await loadQrLibrary();
+    const qr = window.qrcode(0, "M");
+    qr.addData(link);
+    qr.make();
+    box.innerHTML = qr.createSvgTag(8, 16);
+    const svg = $("svg", box);
+    if (svg) {
+      svg.removeAttribute("width");
+      svg.removeAttribute("height");
+    }
+  } catch (error) {
+    console.error("QR code:", error);
+    box.textContent = "QR code unavailable. Use the code below.";
+  }
+}
+
+// Opens the photo picker and uploads straight into the chosen gallery.
+function addPhotosTo(galleryId) {
+  const upload = $("#uploadPhotoForm");
+  const select = $("#uploadSessionSelect");
+  const target = $("#photoFiles");
+  const gallery = state.adminGalleries.find(item => item.id === galleryId);
+  if (!upload || !select || !target || !gallery) return;
+
+  if ($("button[type='submit']", upload)?.disabled) {
+    showToast("Please wait, photos are still uploading.");
+    return;
+  }
+
+  // A new picker each time, so photos can never go to a previously chosen client.
+  const picker = document.createElement("input");
+  picker.type = "file";
+  picker.id = "sfPicker";
+  picker.accept = target.accept;
+  picker.multiple = true;
+  picker.hidden = true;
+  $("#sfPicker")?.remove();
+  document.body.appendChild(picker);
+
+  picker.addEventListener("change", () => {
+    if (!picker.files.length) return;
+
+    const count = picker.files.length;
+    if (!window.confirm(`Upload ${count} photo(s) to "${gallery.title}" (${gallery.session_code})?`)) {
+      picker.remove();
+      return;
+    }
+
+    $("#sfClientCard")?.remove();
+    $$("[data-admin-tab]").forEach(tab => {
+      tab.classList.toggle("active", tab.dataset.adminTab === "upload");
+    });
+    $$("[data-admin-panel]").forEach(panel => {
+      panel.classList.toggle("active", panel.dataset.adminPanel === "upload");
+    });
+
+    if (!Array.from(select.options).some(option => option.value === gallery.id)) {
+      select.add(new Option(`${gallery.title} (${gallery.session_code})`, gallery.id));
+    }
+    select.value = gallery.id;
+    target.files = picker.files;
+    picker.remove();
+    upload.requestSubmit();
+    $("#uploadMessage")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+
+  picker.click();
+}
+
+function bindQuickActions(container) {
+  $$("[data-add-photos]", container).forEach(button => {
+    button.addEventListener("click", () => addPhotosTo(button.dataset.addPhotos));
+  });
+  $$("[data-show-code]", container).forEach(button => {
+    button.addEventListener("click", () => {
+      const gallery = state.adminGalleries.find(
+        item => item.id === button.dataset.showCode
+      );
+      if (gallery) showClientCard(gallery);
+    });
+  });
+}
+
+async function createQuickClient(button) {
+  if (!state.isAdmin || !state.user) {
+    showToast("Please log in as administrator.");
+    return;
+  }
+
+  const note = window.prompt(
+    "Who is this? (optional, e.g. couple with dog)",
+    ""
+  );
+  if (note === null) return;
+
+  setButtonLoading(button, true, "Creating...");
+
+  try {
+    const when = new Date().toLocaleString("en-GB", {
+      day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
+    });
+    const title = `${note.trim() || "Client"} - ${when}`;
+    let created = null;
+    let lastError = null;
+
+    for (let attempt = 0; attempt < 5 && !created; attempt++) {
+      const { data, error } = await supabaseClient
+        .from("sessions")
+        .insert({
+          photographer_id: state.user.id,
+          session_code: makeSessionCode(),
+          title,
+          location: "",
+          status: "published",
+          photo_count: 0,
+          expires_at: null
+        })
+        .select()
+        .single();
+
+      if (!error) {
+        created = data;
+      } else {
+        lastError = error;
+        if (!String(error.message).toLowerCase().includes("duplicate")) break;
+      }
+    }
+
+    if (!created) throw lastError || new Error("Could not create the client.");
+
+    state.adminGalleries.unshift(created);
+    showClientCard(created);
+    await loadAdminGalleries();
+    await loadUploadGalleryOptions();
+
+  } catch (error) {
+    console.error("New client:", error);
+    alert("Could not create the client: " + error.message);
+  } finally {
+    setButtonLoading(button, false);
+  }
+}
+
+function setupQuickClient() {
+  const style = document.createElement("style");
+  style.textContent = `
+    .sf-new-client { display:block; width:100%; margin:0 0 24px; padding:22px; font-size:1.25rem; }
+    .sf-card-actions { display:flex; flex-wrap:wrap; gap:8px; }
+    .sf-overlay { position:fixed; inset:0; z-index:9000; background:var(--bg);
+      overflow-y:auto; -webkit-overflow-scrolling:touch; padding:20px; }
+    .sf-sheet { max-width:420px; margin:0 auto; display:flex; flex-direction:column;
+      gap:10px; text-align:center; }
+    .sf-title { font-family:var(--font-heading); font-size:1.5rem; margin:0; }
+    .sf-hint { color:var(--muted); margin:0; }
+    .sf-qr { width:min(100%, 46vh); aspect-ratio:1; margin:0 auto; background:#fff;
+      border-radius:var(--radius); display:flex; align-items:center; justify-content:center; }
+    .sf-qr svg { width:100%; height:100%; }
+    .sf-code { font-size:2.2rem; font-weight:700; letter-spacing:0.18em; margin:0;
+      user-select:all; -webkit-user-select:all; }
+  `;
+  document.head.appendChild(style);
+
+  const panel = $("#adminTabGalleries");
+  if (!panel) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = "sfNewClient";
+  button.className = "button button-primary sf-new-client";
+  button.textContent = "+ New client";
+  button.addEventListener("click", () => createQuickClient(button));
+  panel.prepend(button);
+}
+
 /* -------------------- APP INITIALIZATION -------------------- */
 
 async function initializeStreetframe() {
@@ -1656,7 +1916,9 @@ async function initializeStreetframe() {
   setupEventListeners();
   restoreCustomerOrderReference();
 
+  setupQuickClient();
   openOrderFromLink();
+  openGalleryFromLink();
   await restoreAuthentication();
 
   console.log("STREETFRAME initialized.");
