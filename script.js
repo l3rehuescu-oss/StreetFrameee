@@ -976,21 +976,24 @@ function renderCustomerGallery() {
     const selected = state.selectedPhotoIds.has(photoId);
 
     return `
-      <button type="button"
-        class="customer-photo ${selected ? "selected" : ""}"
-        data-photo-id="${escapeHTML(photoId)}"
-        aria-pressed="${selected}">
-        ${imageUrl
-          ? `<img src="${escapeHTML(imageUrl)}" alt="Street photo" loading="lazy">`
-          : `<div class="photo-placeholder">Preview unavailable</div>`}
-        <span class="photo-selection-indicator">${selected ? "✓ Selected" : "+ Select"}</span>
-      </button>
+      <div class="customer-photo ${selected ? "selected" : ""}" data-photo-id="${escapeHTML(photoId)}">
+        <button type="button" class="photo-zoom" aria-label="View photo full screen">
+          ${imageUrl
+            ? `<img src="${escapeHTML(imageUrl)}" alt="Street photo" loading="lazy">`
+            : `<span class="photo-placeholder">Preview unavailable</span>`}
+          <span class="photo-zoom-icon" aria-hidden="true">⤢ View</span>
+        </button>
+        <button type="button" class="photo-selection-indicator" aria-pressed="${selected}">
+          ${selected ? "✓ Selected" : "Select"}
+        </button>
+      </div>
     `;
   }).join("");
 
-  $$("[data-photo-id]", grid).forEach(button => {
-    button.addEventListener("click", () => {
-      togglePhotoSelection(button.dataset.photoId);
+  $$(".customer-photo", grid).forEach((card, index) => {
+    $(".photo-zoom", card).addEventListener("click", () => openLightbox(index));
+    $(".photo-selection-indicator", card).addEventListener("click", () => {
+      togglePhotoSelection(card.dataset.photoId);
     });
   });
 
@@ -1030,10 +1033,96 @@ function paintSelection() {
   $$(".customer-photo").forEach(button => {
     const selected = state.selectedPhotoIds.has(button.dataset.photoId);
     button.classList.toggle("selected", selected);
-    button.setAttribute("aria-pressed", String(selected));
     const indicator = $(".photo-selection-indicator", button);
-    if (indicator) indicator.textContent = selected ? "✓ Selected" : "+ Select";
+    if (indicator) {
+      indicator.textContent = selected ? "✓ Selected" : "Select";
+      indicator.setAttribute("aria-pressed", String(selected));
+    }
   });
+  paintLightbox();
+}
+
+/* -------------------- FULL SCREEN PREVIEW -------------------- */
+
+let lightboxIndex = 0;
+
+function paintLightbox() {
+  const box = $("#lightbox");
+  const photo = state.galleryPhotos[lightboxIndex];
+  if (!box || box.hidden || !photo) return;
+
+  const image = $("#lightboxImage");
+  const url = getPhotoPreviewUrl(photo);
+  if (image.getAttribute("src") !== url) image.src = url;
+
+  const selected = state.selectedPhotoIds.has(String(photo.id));
+  const button = $("#lightboxSelect");
+  button.textContent = selected ? "✓ Selected" : "Select this photo";
+  button.classList.toggle("selected", selected);
+
+  const packageInfo = PACKAGES[state.selectedPackage];
+  const chosen = packageInfo?.photos ? ` · ${state.selectedPhotoIds.size} of ${packageInfo.photos} selected` : "";
+  $("#lightboxCounter").textContent = `${lightboxIndex + 1} / ${state.galleryPhotos.length}${chosen}`;
+}
+
+function openLightbox(index) {
+  lightboxIndex = index;
+  $("#lightbox").hidden = false;
+  document.body.style.overflow = "hidden";
+  paintLightbox();
+}
+
+function closeLightbox() {
+  const box = $("#lightbox");
+  if (!box || box.hidden) return;
+  box.hidden = true;
+  document.body.style.overflow = "";
+}
+
+function stepLightbox(step) {
+  const total = state.galleryPhotos.length;
+  if (!total) return;
+  lightboxIndex = (lightboxIndex + step + total) % total;
+  paintLightbox();
+}
+
+function setupLightbox() {
+  const box = $("#lightbox");
+  if (!box) return;
+
+  $("#lightboxClose").addEventListener("click", closeLightbox);
+  $("#lightboxPrev").addEventListener("click", () => stepLightbox(-1));
+  $("#lightboxNext").addEventListener("click", () => stepLightbox(1));
+  $("#lightboxSelect").addEventListener("click", () => {
+    const photo = state.galleryPhotos[lightboxIndex];
+    if (!photo) return;
+    if (!state.selectedPackage) {
+      closeLightbox();
+    }
+    togglePhotoSelection(String(photo.id));
+  });
+
+  box.addEventListener("click", event => {
+    if (event.target === box) closeLightbox();
+  });
+  document.addEventListener("keydown", event => {
+    if (box.hidden) return;
+    if (event.key === "Escape") closeLightbox();
+    if (event.key === "ArrowLeft") stepLightbox(-1);
+    if (event.key === "ArrowRight") stepLightbox(1);
+  });
+  window.addEventListener("popstate", closeLightbox);
+
+  let startX = null;
+  box.addEventListener("touchstart", event => {
+    startX = event.touches.length === 1 ? event.touches[0].clientX : null;
+  }, { passive: true });
+  box.addEventListener("touchend", event => {
+    if (startX === null) return;
+    const moved = event.changedTouches[0].clientX - startX;
+    if (Math.abs(moved) > 60) stepLightbox(moved < 0 ? 1 : -1);
+    startX = null;
+  }, { passive: true });
 }
 
 function updateSelectionSummary() {
@@ -1189,6 +1278,10 @@ async function createCustomerOrder() {
     const photoIds = validatePackageSelection();
     const packageKey = state.selectedPackage;
     const customerEmail = $("#customerEmail")?.value.trim() || "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
+      $("#customerEmail")?.focus();
+      throw new Error("Enter a valid email address. Your photos are sent there.");
+    }
 
     setButtonLoading(button, true, "Preparing payment...");
 
@@ -1225,11 +1318,19 @@ async function createCustomerOrder() {
 
     showMessage(
       message,
-      `Order created. Your order reference is ${result.orderId}. Keep it, complete payment on SumUp, then return to this page to access your photos after manual payment confirmation.`,
+      `Order created. Complete the payment. After confirmation your photos are sent to ${customerEmail}.`,
       "success"
     );
 
-    window.location.assign(paymentUrl);
+    if (result.automatic) {
+      window.location.assign(paymentUrl);
+      return;
+    }
+
+    // Manual verification: keep this page open so the photos can appear here.
+    setButtonLoading(button, false);
+    showPaymentLink(paymentUrl);
+    watchOrder(result.orderId);
 
   } catch (error) {
     console.error("Create order:", error);
@@ -1280,61 +1381,73 @@ function restoreCustomerOrderReference() {
 }
 
 async function requestCustomerDownloads(orderId) {
-  const message = $("#downloadMessage");
-  const button = $("#downloadPurchasedPhotos");
-
-  hideMessage(message);
-
   if (!orderId) {
-    showMessage(message, "Enter your order reference.", "error");
+    showMessage($("#downloadMessage"), "Enter your order reference.", "error");
     return;
   }
+  watchOrder(orderId);
+}
 
-  setButtonLoading(button, true, "Checking payment...");
+function showPaymentLink(url) {
+  const message = $("#checkoutMessage");
+  if (!message) return;
+  const link = document.createElement("a");
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.className = "button button-primary button-full";
+  link.textContent = "Pay now with SumUp";
+  message.append(document.createElement("br"), link);
+}
 
-  try {
-    const result = await callEdgeFunction("manage-orders", {
-      action: "get-downloads",
-      orderId
-    });
+// Checks the order every few seconds and shows the photos as soon as it is paid.
+function watchOrder(orderId) {
+  clearTimeout(watchOrder.timer);
+  if (!orderId) return;
+  let attempts = 0;
+  const message = $("#downloadMessage");
 
-    const downloads = result.downloads || result.photos || [];
-
-    if (!downloads.length) {
-      throw new Error("No downloadable photos were returned.");
+  const check = async () => {
+    attempts += 1;
+    try {
+      const result = await callEdgeFunction("manage-orders", { action: "get-downloads", orderId });
+      renderDownloads(result.downloads || []);
+      $("#customerOrderSection")?.scrollIntoView({ behavior: "smooth" });
+      return;
+    } catch (error) {
+      if (!String(error.message).includes("HTTP 403")) {
+        showMessage(message, error.message, "error");
+        return;
+      }
+      showMessage(message, "Waiting for payment confirmation. Keep this page open, or come back later with the same link.", "info");
     }
+    if (attempts < 180) watchOrder.timer = setTimeout(check, attempts < 24 ? 5000 : 20000);
+  };
 
-    const container = $("#downloadList");
+  check();
+}
 
-    if (container) {
-      container.innerHTML = downloads.map((item, index) => {
-        const url = item.signedUrl || item.signed_url || item.downloadUrl || item.download_url || item.url;
-        const name = item.fileName || item.file_name || item.filename || `Photo ${index + 1}`;
+function renderDownloads(downloads) {
+  const container = $("#downloadList");
+  if (!container) return;
+  container.innerHTML = downloads.map(item => `
+    <figure style="margin:0 0 24px;text-align:center">
+      <img src="${escapeHTML(item.downloadUrl)}" alt="${escapeHTML(item.fileName)}" loading="lazy"
+        style="display:block;width:100%;max-width:480px;margin:0 auto 10px;border-radius:12px">
+      <a class="button button-primary" href="${escapeHTML(item.downloadUrl)}">Download photo</a>
+    </figure>
+  `).join("");
+  showMessage($("#downloadMessage"), `Payment confirmed. ${downloads.length} original photo(s) are ready.`, "success");
+}
 
-        if (!url) return "";
-
-        return `
-          <p>
-            <a href="${escapeHTML(url)}" target="_blank" rel="noopener">
-              Download ${escapeHTML(name)}
-            </a>
-          </p>
-        `;
-      }).join("");
-    }
-
-    showMessage(
-      message,
-      "Payment confirmed. Your original photos are ready to download.",
-      "success"
-    );
-
-  } catch (error) {
-    console.error("Customer downloads:", error);
-    showMessage(message, error.message, "error");
-  } finally {
-    setButtonLoading(button, false);
-  }
+// Opens the customer's order when they return from payment or reopen the link.
+function openOrderFromLink() {
+  const orderId = new URLSearchParams(window.location.search).get("order");
+  if (!orderId) return;
+  navigateTo("customer-gallery", false);
+  // The order section sits inside the customer page, so it works without the gallery code.
+  showCustomerOrderReference(orderId);
+  watchOrder(orderId);
 }
 
 /* -------------------- ADMIN DASHBOARD -------------------- */
@@ -1421,7 +1534,10 @@ async function loadAdminOrders() {
           <p>Created: ${escapeHTML(formatDate(order.created_at))}</p>
           <p>Items: ${items.length}</p>
           ${paid
-            ? `<span class="order-paid-label">Payment confirmed</span>`
+            ? `<span class="order-paid-label">Payment confirmed</span>
+               <button type="button" data-confirm-order="${escapeHTML(order.id)}" data-resend="1">
+                 Send email again
+               </button>`
             : `<button type="button" data-confirm-order="${escapeHTML(order.id)}">
                  Confirm SumUp payment
                </button>`}
@@ -1431,7 +1547,8 @@ async function loadAdminOrders() {
 
     $$("[data-confirm-order]", container).forEach(button => {
       button.addEventListener("click", () => {
-        confirmAdminOrder(button.dataset.confirmOrder, button);
+        if (button.dataset.resend) resendPhotos(button.dataset.confirmOrder, button);
+        else confirmAdminOrder(button.dataset.confirmOrder, button);
       });
     });
 
@@ -1461,13 +1578,15 @@ async function confirmAdminOrder(orderId, button) {
   setButtonLoading(button, true, "Confirming...");
 
   try {
-    await callAdminFunction("admin-confirm-order", {
+    const result = await callAdminFunction("admin-confirm-order", {
       orderId,
       providerReference,
       verificationNote
     });
 
-    showToast("Order payment confirmation submitted.");
+    alert(result.emailSent
+      ? "Payment confirmed. The photos were emailed to the customer."
+      : `Payment confirmed, but the email was NOT sent: ${result.emailError || "unknown error"}`);
     await loadAdminOrders();
 
   } catch (error) {
@@ -1475,6 +1594,17 @@ async function confirmAdminOrder(orderId, button) {
     alert("Could not confirm payment: " + error.message);
     setButtonLoading(button, false);
   }
+}
+
+async function resendPhotos(orderId, button) {
+  setButtonLoading(button, true, "Sending...");
+  try {
+    const result = await callAdminFunction("admin-confirm-order", { orderId });
+    alert(result.emailSent ? "Email sent." : `Email NOT sent: ${result.emailError || "unknown error"}`);
+  } catch (error) {
+    alert("Could not send the email: " + error.message);
+  }
+  setButtonLoading(button, false);
 }
 
 /* -------------------- EVENT LISTENERS -------------------- */
@@ -1512,6 +1642,7 @@ function setupEventListeners() {
   $("#refreshSessionsButton")?.addEventListener("click", loadAdminGalleries);
   $("#refreshOrdersButton")?.addEventListener("click", loadAdminOrders);
 
+  setupLightbox();
   setupAdminTabs();
 }
 
@@ -1525,6 +1656,7 @@ async function initializeStreetframe() {
   setupEventListeners();
   restoreCustomerOrderReference();
 
+  openOrderFromLink();
   await restoreAuthentication();
 
   console.log("STREETFRAME initialized.");

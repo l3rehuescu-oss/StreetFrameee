@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="style.css?v=selection-20261226">
+  <link rel="stylesheet" href="style.css?v=preview-20261227">
 </head>
 
 <body>
@@ -118,46 +118,48 @@
           </p>
         </div>
 
-        <div class="steps-grid">
+        <div class="steps-grid six-steps">
 
           <article class="step-card">
             <span class="step-number">01</span>
             <div class="step-icon">⌕</div>
-            <h3>Find your gallery</h3>
-            <p>
-              Enter the unique gallery code given to you
-              by your STREETFRAME photographer.
-            </p>
+            <h3>Enter your code</h3>
+            <p>Type the private gallery code your photographer gave you. Your moments are waiting.</p>
           </article>
 
           <article class="step-card">
             <span class="step-number">02</span>
-            <div class="step-icon">♡</div>
-            <h3>Choose your photos</h3>
-            <p>
-              Browse your private gallery and select
-              the photographs you want to keep.
-            </p>
+            <div class="step-icon">◎</div>
+            <h3>View your photos</h3>
+            <p>Browse your personal gallery and tap any photograph to admire it full screen.</p>
           </article>
 
           <article class="step-card">
             <span class="step-number">03</span>
-            <div class="step-icon">€</div>
+            <div class="step-icon">♡</div>
             <h3>Choose your package</h3>
-            <p>
-              Select the package that suits you
-              and complete your payment securely.
-            </p>
+            <p>One, three, ten or the full session: pick what suits you best.</p>
           </article>
 
           <article class="step-card">
             <span class="step-number">04</span>
-            <div class="step-icon">↓</div>
-            <h3>Download your memories</h3>
-            <p>
-              Once your payment is confirmed,
-              download your original photographs.
-            </p>
+            <div class="step-icon">✓</div>
+            <h3>Select your favourites</h3>
+            <p>Mark the photographs you love. A clear counter keeps you on track.</p>
+          </article>
+
+          <article class="step-card">
+            <span class="step-number">05</span>
+            <div class="step-icon">€</div>
+            <h3>Pay securely</h3>
+            <p>Add your email address and complete your payment with SumUp.</p>
+          </article>
+
+          <article class="step-card">
+            <span class="step-number">06</span>
+            <div class="step-icon">✉</div>
+            <h3>Receive them by email</h3>
+            <p>Once your payment is confirmed, your original photographs arrive by email, without watermark.</p>
           </article>
 
         </div>
@@ -362,12 +364,15 @@
               <h3>Complete your order</h3>
 
               <label for="customerEmail">
-                Email address (optional)
+                Email address (required)
               </label>
+
+              <p class="email-notice">✉ Your photos will be sent to this email address. Please check it carefully.</p>
 
               <input
                 type="email"
                 id="customerEmail"
+                required
                 name="customerEmail"
                 placeholder="you@example.com"
                 autocomplete="email"
@@ -382,8 +387,8 @@
               </button>
 
               <p class="checkout-note">
-                Your original photographs become available
-                after payment verification.
+                Your original photographs are emailed to you
+                after your payment is confirmed.
               </p>
 
             </div>
@@ -785,12 +790,24 @@
 
 
   <!-- NOTIFICATION -->
+  <!-- FULL SCREEN PHOTO PREVIEW -->
+  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Photo preview" hidden>
+    <button type="button" id="lightboxClose" class="lightbox-close" aria-label="Close">✕</button>
+    <p id="lightboxCounter" class="lightbox-counter"></p>
+    <img id="lightboxImage" alt="Photo preview">
+    <div class="lightbox-actions">
+      <button type="button" id="lightboxPrev" class="lightbox-arrow" aria-label="Previous photo">‹</button>
+      <button type="button" id="lightboxSelect" class="lightbox-select">Select this photo</button>
+      <button type="button" id="lightboxNext" class="lightbox-arrow" aria-label="Next photo">›</button>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 
   <!-- SCRIPTS -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="script.js?v=selection-20261226"></script>
+  <script src="script.js?v=preview-20261227"></script>
 
 </body>
 </html>
