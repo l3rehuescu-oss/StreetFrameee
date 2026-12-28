@@ -1334,21 +1334,9 @@ async function createCustomerOrder() {
     }
     showCustomerOrderReference(result.orderId);
 
-    showMessage(
-      message,
-      `Order created. Complete the payment. After confirmation your photos are sent to ${customerEmail}.`,
-      "success"
-    );
-
-    if (result.automatic) {
-      window.location.assign(paymentUrl);
-      return;
-    }
-
-    // Manual verification: keep this page open so the photos can appear here.
-    setButtonLoading(button, false);
-    showPaymentLink(paymentUrl);
-    watchOrder(result.orderId);
+    // One tap: go straight to SumUp in the same tab. The photos arrive by email.
+    showMessage(message, "Opening SumUp...", "success");
+    window.location.assign(paymentUrl);
 
   } catch (error) {
     console.error("Create order:", error);
@@ -1406,18 +1394,6 @@ async function requestCustomerDownloads(orderId) {
     return;
   }
   watchOrder(orderId);
-}
-
-function showPaymentLink(url) {
-  const message = $("#checkoutMessage");
-  if (!message) return;
-  const link = document.createElement("a");
-  link.href = url;
-  link.target = "_blank";
-  link.rel = "noopener";
-  link.className = "button button-primary button-full";
-  link.textContent = "Pay now with SumUp";
-  message.append(document.createElement("br"), link);
 }
 
 // Checks the order every few seconds and shows the photos as soon as it is paid.
@@ -1531,7 +1507,7 @@ const PACKAGE_NAMES = {
 
 let orderFilter = "waiting";
 
-// Repeated taps on "Continue to payment" made identical orders: show them as one.
+// Repeated taps on the pay button made identical orders: show them as one.
 function groupOrders(orders) {
   const groups = new Map();
   orders.forEach(order => {
@@ -1706,7 +1682,17 @@ function setupEventListeners() {
     });
   });
 
-  $("#createCustomerOrder")?.addEventListener("click", createCustomerOrder);
+  const payButton = $("#createCustomerOrder");
+  if (payButton) {
+    payButton.textContent = "Pay with SumUp";
+    payButton.addEventListener("click", createCustomerOrder);
+    // Coming back from SumUp with the Back button must leave the button usable.
+    window.addEventListener("pageshow", event => {
+      if (!event.persisted || !payButton.disabled) return;
+      setButtonLoading(payButton, false);
+      hideMessage($("#checkoutMessage"));
+    });
+  }
   $("#selectionBarButton")?.addEventListener("click", () => {
     $("#checkoutPanel")?.scrollIntoView({ behavior: "smooth", block: "center" });
   });
@@ -2105,7 +2091,8 @@ const ES = {
   "Email address (required)": "Correo electrónico (obligatorio)",
   "✉ Your photos will be sent to this email address. Please check it carefully.": "✉ Enviaremos tus fotos a este correo. Revísalo bien.",
   "you@example.com": "tu@ejemplo.com",
-  "Continue to payment": "Ir al pago",
+  "Pay with SumUp": "Pagar con SumUp",
+  "Opening SumUp...": "Abriendo SumUp...",
   "Your original photographs are emailed to you after your payment is confirmed.": "Te enviamos las fotos originales por correo cuando se confirme el pago.",
   "YOUR PURCHASE": "TU COMPRA",
   "Your photographs": "Tus fotografías",
@@ -2163,7 +2150,6 @@ const ES = {
   "Preparing payment...": "Preparando el pago...",
   "Please wait...": "Espera...",
   "Could not create your order.": "No se pudo crear tu pedido.",
-  "Pay now with SumUp": "Pagar ahora con SumUp",
   "Order reference": "Referencia del pedido",
   "Paste your order reference": "Pega la referencia de tu pedido",
   "Enter your order reference.": "Introduce la referencia de tu pedido.",
