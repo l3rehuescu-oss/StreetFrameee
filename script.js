@@ -15,10 +15,10 @@ const SUPABASE_PUBLIC_KEY = "sb_publishable_qhER_6vnAy6CPR9LlS7nmA_9QNJqqzL";
 const FUNCTION_URL = "/api";
 
 const SUMUP_LINKS = {
-  "5": "https://pay.sumup.com/p/s/XQDK4B43NL",
-  "10": "https://pay.sumup.com/p/s/XIM7P1RMZY",
-  "25": "https://pay.sumup.com/p/s/XCWQKMZDSM",
-  "50": "https://pay.sumup.com/p/s/XCDOVE2COW"
+  "5": "https://pay.sumup.com/r/s/QEDIP0RZ",
+  "10": "https://pay.sumup.com/r/s/QUUOXX30",
+  "25": "https://pay.sumup.com/r/s/QPR0BF2H",
+  "50": "https://pay.sumup.com/r/s/QS3GQPTS"
 };
 
 const PACKAGES = {
@@ -434,6 +434,36 @@ async function restoreAuthentication() {
 
 /* -------------------- ADMIN GALLERIES -------------------- */
 
+// Returns "" for an automatic code, or the photographer's own code, cleaned up.
+function readOwnCode(value) {
+  const code = String(value || "").trim().toUpperCase().replace(/\s+/g, "");
+  if (code && !/^[A-Z0-9-]{6,20}$/.test(code)) {
+    throw new Error("The code needs 6 to 20 letters or numbers. Leave it empty for an automatic code.");
+  }
+  return code;
+}
+
+async function insertGallery(fields, ownCode) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const { data, error } = await supabaseClient
+      .from("sessions")
+      .insert({
+        photographer_id: state.user.id,
+        session_code: ownCode || makeSessionCode(),
+        status: "published",
+        photo_count: 0,
+        ...fields
+      })
+      .select()
+      .single();
+
+    if (!error) return data;
+    if (!String(error.message).toLowerCase().includes("duplicate")) throw error;
+    if (ownCode) throw new Error(`The code ${ownCode} is already used. Choose another one.`);
+  }
+  throw new Error("Could not create a unique code. Please try again.");
+}
+
 async function createGallery(event) {
   event.preventDefault();
 
@@ -459,40 +489,12 @@ async function createGallery(event) {
   setButtonLoading(button, true, "Creating gallery...");
 
   try {
-    let created = null;
-    let lastError = null;
-
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const code = makeSessionCode();
-
-      const { data, error } = await supabaseClient
-        .from("sessions")
-        .insert({
-          photographer_id: state.user.id,
-          session_code: code,
-          title,
-          location,
-          status: "published",
-          photo_count: 0,
-          expires_at: $("#sessionExpiry")?.value
-            ? new Date(`${$("#sessionExpiry").value}T23:59:59`).toISOString()
-            : null
-        })
-        .select()
-        .single();
-
-      if (!error) {
-        created = data;
-        break;
-      }
-
-      lastError = error;
-      if (!String(error.message).toLowerCase().includes("duplicate")) {
-        throw error;
-      }
-    }
-
-    if (!created) throw lastError || new Error("Could not create gallery.");
+    const expiry = $("#sessionExpiry")?.value;
+    const created = await insertGallery({
+      title,
+      location,
+      expires_at: expiry ? new Date(`${expiry}T23:59:59`).toISOString() : null
+    }, readOwnCode($("#sessionOwnCode")?.value));
 
     showMessage(
       message,
@@ -539,13 +541,17 @@ async function loadAdminGalleries() {
   }
 
   container.innerHTML = state.adminGalleries.map(gallery => `
-    <article class="admin-gallery-card">
+    <article class="admin-gallery-card"
+      data-search="${escapeHTML(`${gallery.title} ${gallery.session_code}`.toLowerCase())}">
       <div>
         <h3>${escapeHTML(gallery.title)}</h3>
-        <p>Code: <strong>${escapeHTML(gallery.session_code)}</strong></p>
-        <p>Location: ${escapeHTML(gallery.location || "—")}</p>
-        <p>Status: ${escapeHTML(gallery.status)}</p>
-        <p>Photos: ${Number(gallery.photo_count || 0)}</p>
+        <p class="sf-big-code">${escapeHTML(gallery.session_code)}</p>
+        <p class="sf-photos ${Number(gallery.photo_count || 0) ? "" : "is-empty"}">
+          ${Number(gallery.photo_count || 0)
+            ? `${Number(gallery.photo_count)} photos`
+            : "No photos yet"}
+        </p>
+        ${gallery.location ? `<p>${escapeHTML(gallery.location)}</p>` : ""}
       </div>
       <div class="sf-card-actions">
         ${gallery.status === "published" ? `
@@ -560,6 +566,7 @@ async function loadAdminGalleries() {
   `).join("");
 
   bindQuickActions(container);
+  filterGalleries();
 
   $$("[data-copy-code]", container).forEach(button => {
     button.addEventListener("click", async () => {
@@ -1275,6 +1282,9 @@ async function createCustomerOrder() {
   const button = $("#createCustomerOrder");
   const message = $("#checkoutMessage");
 
+  if (createCustomerOrder.busy) return;
+  createCustomerOrder.busy = true;
+
   hideMessage(message);
 
   try {
@@ -1299,7 +1309,8 @@ async function createCustomerOrder() {
         state.currentGallery.code,
       package: packageKey,
       photoIds,
-      customerEmail
+      customerEmail,
+      language
     });
 
     if (!result.orderId) {
@@ -1343,6 +1354,8 @@ async function createCustomerOrder() {
     console.error("Create order:", error);
     showMessage(message, error.message || "Could not create your order.", "error");
     setButtonLoading(button, false);
+  } finally {
+    createCustomerOrder.busy = false;
   }
 }
 
@@ -1509,6 +1522,113 @@ function setupAdminTabs() {
 
 /* -------------------- ADMIN ORDERS -------------------- */
 
+const PACKAGE_NAMES = {
+  single: "Single · 1 photo",
+  three: "Small set · 3 photos",
+  ten: "Collection · 10 photos",
+  full_session: "Full session · all photos"
+};
+
+let orderFilter = "waiting";
+
+// Repeated taps on "Continue to payment" made identical orders: show them as one.
+function groupOrders(orders) {
+  const groups = new Map();
+  orders.forEach(order => {
+    const items = order.order_items || order.items || [];
+    const key = [
+      order.session_id,
+      String(order.customer_email || order.id).toLowerCase(),
+      order.total_cents,
+      items.map(item => item.photo_id).sort().join(",")
+    ].join("|");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(order);
+  });
+
+  // Orders arrive newest first; the newest one is the one the customer's page is waiting on.
+  // Every paid order stays visible; unpaid repeats of a paid one are hidden.
+  return Array.from(groups.values()).flatMap(list => {
+    const paid = list.filter(order => order.payment_status === "paid");
+    return paid.length
+      ? paid.map(order => ({ order, attempts: 1, paid: true }))
+      : [{ order: list[0], attempts: list.length, paid: false }];
+  });
+}
+
+function shortTime(value) {
+  if (!value) return "—";
+  return new Date(value).toLocaleString("en-GB", {
+    day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
+  });
+}
+
+function orderCard(group) {
+  const { order, attempts, paid } = group;
+  const items = order.order_items || order.items || [];
+  const amount = `€${(Number(order.total_cents || 0) / 100).toFixed(2)}`;
+  const opened = order.fulfillment_status === "delivered";
+  const names = items.map(item => item.photos?.file_name).filter(Boolean);
+
+  return `
+    <article class="sf-order ${paid ? "is-paid" : "is-waiting"}">
+      <div class="sf-order-top">
+        <span class="sf-amount">${amount}</span>
+        <span class="sf-badge">${paid ? (opened ? "✓ Paid · downloads opened" : "✓ Paid") : "Check in SumUp"}</span>
+      </div>
+      <p class="sf-gallery">${escapeHTML(order.sessions?.title || "—")}</p>
+      <p class="sf-line">Code <strong>${escapeHTML(order.sessions?.session_code || "—")}</strong></p>
+      <p class="sf-line">${escapeHTML(order.customer_email || "No email")}</p>
+      <p class="sf-line">${escapeHTML(PACKAGE_NAMES[items[0]?.package_type] || "Package")} · ${escapeHTML(shortTime(order.created_at))}</p>
+      ${attempts > 1 ? `<p class="sf-note">Customer pressed pay ${attempts} times. Shown here as one order.</p>` : ""}
+      <details>
+        <summary>Show photo names (${items.length})</summary>
+        <p class="sf-line">${escapeHTML(names.join(", ") || "—")}</p>
+      </details>
+      ${paid
+        ? `<button type="button" class="button button-secondary" data-confirm-order="${escapeHTML(order.id)}" data-resend="1">Send email again</button>`
+        : `<button type="button" class="button button-primary" data-confirm-order="${escapeHTML(order.id)}"
+             data-amount="${amount}" data-email="${escapeHTML(order.customer_email || "")}">Money received · send photos</button>`}
+    </article>
+  `;
+}
+
+function renderAdminOrders() {
+  const container = $("#adminOrdersList");
+  if (!container) return;
+
+  const groups = groupOrders(
+    state.adminOrders.filter(order => ["pending", "paid"].includes(order.payment_status))
+  );
+  const waiting = groups.filter(group => !group.paid);
+  const paid = groups.filter(group => group.paid);
+  const shown = orderFilter === "paid" ? paid : waiting;
+
+  container.innerHTML = `
+    <div class="sf-filters">
+      <button type="button" data-order-filter="waiting" class="${orderFilter === "waiting" ? "active" : ""}">To check (${waiting.length})</button>
+      <button type="button" data-order-filter="paid" class="${orderFilter === "paid" ? "active" : ""}">Paid (${paid.length})</button>
+    </div>
+    ${shown.length
+      ? shown.map(orderCard).join("")
+      : `<p class="sf-line">${orderFilter === "paid" ? "No paid orders yet." : "Nothing to check right now."}</p>`}
+  `;
+
+  $$("[data-order-filter]", container).forEach(button => {
+    button.addEventListener("click", () => {
+      orderFilter = button.dataset.orderFilter;
+      renderAdminOrders();
+    });
+  });
+
+  $$("[data-confirm-order]", container).forEach(button => {
+    button.addEventListener("click", () => {
+      if (button.dataset.resend) resendPhotos(button.dataset.confirmOrder, button);
+      else confirmAdminOrder(button.dataset.confirmOrder, button);
+    });
+  });
+}
+
 async function loadAdminOrders() {
   const container = $("#adminOrdersList");
   if (!container || !state.isAdmin) return;
@@ -1518,47 +1638,7 @@ async function loadAdminOrders() {
   try {
     const result = await callAdminFunction("admin-list-orders");
     state.adminOrders = result.orders || [];
-
-    if (!state.adminOrders.length) {
-      container.innerHTML = "<p>No customer orders yet.</p>";
-      return;
-    }
-
-    container.innerHTML = state.adminOrders.map(order => {
-      const paid = order.payment_status === "paid";
-      const items = order.items || order.order_items || [];
-
-      return `
-        <article class="admin-order-card">
-          <h3>Order ${escapeHTML(order.id)}</h3>
-          <p>Gallery: ${escapeHTML(order.sessions?.title || "—")} (${escapeHTML(order.sessions?.session_code || "—")})</p>
-          <p>Package: ${escapeHTML(items[0]?.package_type || "—")}</p>
-          <p>Photos: ${escapeHTML(items.map(item => item.photos?.file_name).filter(Boolean).join(", ") || "—")}</p>
-          <p>Customer: ${escapeHTML(order.customer_email || "Not provided")}</p>
-          <p>Total: €${(Number(order.total_cents || 0) / 100).toFixed(2)}</p>
-          <p>Payment: <strong>${escapeHTML(order.payment_status || "pending")}</strong></p>
-          <p>Fulfillment: ${escapeHTML(order.fulfillment_status || "pending")}</p>
-          <p>Created: ${escapeHTML(formatDate(order.created_at))}</p>
-          <p>Items: ${items.length}</p>
-          ${paid
-            ? `<span class="order-paid-label">Payment confirmed</span>
-               <button type="button" data-confirm-order="${escapeHTML(order.id)}" data-resend="1">
-                 Send email again
-               </button>`
-            : `<button type="button" data-confirm-order="${escapeHTML(order.id)}">
-                 Confirm SumUp payment
-               </button>`}
-        </article>
-      `;
-    }).join("");
-
-    $$("[data-confirm-order]", container).forEach(button => {
-      button.addEventListener("click", () => {
-        if (button.dataset.resend) resendPhotos(button.dataset.confirmOrder, button);
-        else confirmAdminOrder(button.dataset.confirmOrder, button);
-      });
-    });
-
+    renderAdminOrders();
   } catch (error) {
     console.error("Admin orders:", error);
     container.innerHTML = `<p class="error">${escapeHTML(error.message)}</p>`;
@@ -1567,28 +1647,17 @@ async function loadAdminOrders() {
 
 async function confirmAdminOrder(orderId, button) {
   const confirmed = window.confirm(
-    "Have you personally checked SumUp and confirmed that this exact order has been paid?"
+    `Did you see ${button.dataset.amount} in SumUp for ${button.dataset.email || "this customer"}?\n\nOK = the photos are emailed now.`
   );
 
   if (!confirmed) return;
-
-  const providerReference = window.prompt(
-    "Enter the SumUp transaction reference (recommended):",
-    ""
-  ) || "";
-
-  const verificationNote = window.prompt(
-    "Optional verification note:",
-    "Manually verified in SumUp"
-  ) || "";
 
   setButtonLoading(button, true, "Confirming...");
 
   try {
     const result = await callAdminFunction("admin-confirm-order", {
       orderId,
-      providerReference,
-      verificationNote
+      verificationNote: "Manually verified in SumUp"
     });
 
     alert(result.emailSent
@@ -1705,6 +1774,7 @@ async function showClientCard(gallery) {
     <div class="sf-sheet">
       <p class="sf-title">${escapeHTML(gallery.title)}</p>
       <p class="sf-hint">Scan or photograph this screen. Your photos will appear here after editing.</p>
+      <p class="sf-hint">Escanea o fotografía esta pantalla. Tus fotos aparecerán aquí después de editarlas.</p>
       <div class="sf-qr">Loading QR code...</div>
       <p class="sf-hint">Or enter this code on the website</p>
       <p class="sf-code">${escapeHTML(gallery.session_code)}</p>
@@ -1816,64 +1886,72 @@ function bindQuickActions(container) {
   });
 }
 
-async function createQuickClient(button) {
+function createQuickClient(button) {
   if (!state.isAdmin || !state.user) {
     showToast("Please log in as administrator.");
     return;
   }
 
-  const note = window.prompt(
-    "Who is this? (optional, e.g. couple with dog)",
-    ""
-  );
-  if (note === null) return;
+  $("#sfNewForm")?.remove();
+  const overlay = document.createElement("div");
+  overlay.id = "sfNewForm";
+  overlay.className = "sf-overlay";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.innerHTML = `
+    <form class="sf-sheet sf-form">
+      <p class="sf-title">New client</p>
+      <label for="sfName">Who is it? (optional)</label>
+      <input id="sfName" type="text" placeholder="Couple with dog" autocomplete="off">
+      <label for="sfCode">Your own code (empty = automatic)</label>
+      <input id="sfCode" type="text" placeholder="Automatic" maxlength="20"
+        autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <p class="sf-hint">At least 6 characters. Avoid easy codes like 123456: anyone who guesses one can see the previews.</p>
+      <p class="sf-error" aria-live="polite"></p>
+      <button type="submit" class="button button-primary">Create</button>
+      <button type="button" class="button button-secondary" data-sf="cancel">Cancel</button>
+    </form>`;
+  document.body.appendChild(overlay);
 
-  setButtonLoading(button, true, "Creating...");
+  const form = $("form", overlay);
+  const submit = $("button[type='submit']", form);
+  $("[data-sf='cancel']", form).addEventListener("click", () => overlay.remove());
 
-  try {
-    const when = new Date().toLocaleString("en-GB", {
-      day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
-    });
-    const title = `${note.trim() || "Client"} - ${when}`;
-    let created = null;
-    let lastError = null;
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    $(".sf-error", form).textContent = "";
+    setButtonLoading(submit, true, "Creating...");
 
-    for (let attempt = 0; attempt < 5 && !created; attempt++) {
-      const { data, error } = await supabaseClient
-        .from("sessions")
-        .insert({
-          photographer_id: state.user.id,
-          session_code: makeSessionCode(),
-          title,
-          location: "",
-          status: "published",
-          photo_count: 0,
-          expires_at: null
-        })
-        .select()
-        .single();
+    try {
+      const when = new Date().toLocaleString("en-GB", {
+        day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
+      });
+      const created = await insertGallery({
+        title: `${$("#sfName", form).value.trim() || "Client"} - ${when}`,
+        location: "",
+        expires_at: null
+      }, readOwnCode($("#sfCode", form).value));
 
-      if (!error) {
-        created = data;
-      } else {
-        lastError = error;
-        if (!String(error.message).toLowerCase().includes("duplicate")) break;
-      }
+      overlay.remove();
+      state.adminGalleries.unshift(created);
+      showClientCard(created);
+      await loadAdminGalleries();
+      await loadUploadGalleryOptions();
+
+    } catch (error) {
+      console.error("New client:", error);
+      $(".sf-error", form).textContent = error.message;
+      setButtonLoading(submit, false);
     }
+  });
+}
 
-    if (!created) throw lastError || new Error("Could not create the client.");
-
-    state.adminGalleries.unshift(created);
-    showClientCard(created);
-    await loadAdminGalleries();
-    await loadUploadGalleryOptions();
-
-  } catch (error) {
-    console.error("New client:", error);
-    alert("Could not create the client: " + error.message);
-  } finally {
-    setButtonLoading(button, false);
-  }
+function filterGalleries() {
+  const query = ($("#sfSearch")?.value || "").trim().toLowerCase();
+  $$("#adminGalleryList .admin-gallery-card").forEach(card => {
+    card.style.display = !query || card.dataset.search.includes(query) ? "" : "none";
+  });
 }
 
 function setupQuickClient() {
@@ -1892,6 +1970,36 @@ function setupQuickClient() {
     .sf-qr svg { width:100%; height:100%; }
     .sf-code { font-size:2.2rem; font-weight:700; letter-spacing:0.18em; margin:0;
       user-select:all; -webkit-user-select:all; }
+    .sf-form { text-align:left; padding-top:24px; }
+    .sf-form .sf-title { text-align:center; }
+    .sf-form input, #sfSearch { width:100%; box-sizing:border-box; padding:16px; font:inherit;
+      font-size:1.1rem; border:1px solid var(--border); border-radius:12px; background:#fff; }
+    .sf-error { color:#a32020; margin:0; font-weight:700; }
+    #sfSearch { margin:0 0 16px; }
+    #adminGalleryList .admin-gallery-card { background:#fff; border:1px solid var(--border);
+      border-radius:14px; padding:18px; margin:0 0 14px; }
+    #adminGalleryList h3 { margin:0 0 4px; }
+    .sf-big-code { font-size:1.5rem; font-weight:700; letter-spacing:0.12em; margin:4px 0; }
+    .sf-photos { display:inline-block; padding:4px 12px; border-radius:999px; background:#e5f1e5;
+      color:#1f5c2a; font-weight:700; }
+    .sf-photos.is-empty { background:#fbecd2; color:#7a4a00; }
+    .sf-filters { display:flex; gap:8px; margin:0 0 16px; }
+    .sf-filters button { flex:1; min-height:52px; border-radius:999px; border:1px solid var(--border);
+      background:#fff; font:700 1rem var(--font-body, inherit); color:var(--text); cursor:pointer; }
+    .sf-filters button.active { background:var(--text); color:#fff; }
+    .sf-order { background:#fff; border:1px solid var(--border); border-left:8px solid #d99000;
+      border-radius:14px; padding:18px; margin:0 0 14px; }
+    .sf-order.is-paid { border-left-color:#2f8f46; }
+    .sf-order p { margin:4px 0; overflow-wrap:anywhere; }
+    .sf-order-top { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+    .sf-amount { font-size:2rem; font-weight:700; }
+    .sf-badge { padding:6px 14px; border-radius:999px; font-weight:700; background:#fbecd2; color:#7a4a00; }
+    .is-paid .sf-badge { background:#e5f1e5; color:#1f5c2a; }
+    .sf-gallery { font-size:1.15rem; font-weight:700; }
+    .sf-line { color:var(--muted); }
+    .sf-note { background:var(--bg); border-radius:8px; padding:8px 12px; }
+    .sf-order details { margin:8px 0; }
+    .sf-order .button { width:100%; margin-top:8px; }
   `;
   document.head.appendChild(style);
 
@@ -1904,6 +2012,347 @@ function setupQuickClient() {
   button.textContent = "+ New client";
   button.addEventListener("click", () => createQuickClient(button));
   panel.prepend(button);
+
+  const list = $("#adminGalleryList");
+  if (list) {
+    const search = document.createElement("input");
+    search.id = "sfSearch";
+    search.type = "search";
+    search.placeholder = "Search by name or code";
+    search.addEventListener("input", filterGalleries);
+    list.before(search);
+  }
+
+  const location = $("#sessionLocation");
+  if (location) {
+    const label = document.createElement("label");
+    label.htmlFor = "sessionOwnCode";
+    label.textContent = "Your own code (empty = automatic)";
+    const input = document.createElement("input");
+    input.id = "sessionOwnCode";
+    input.type = "text";
+    input.maxLength = 20;
+    input.autocomplete = "off";
+    input.placeholder = "Automatic";
+    location.after(label, input);
+  }
+}
+
+/* -------------------- LANGUAGE (ENGLISH / SPANISH) -------------------- */
+
+const ES = {
+  "STREETFRAME — Your Moment. Your Photograph.": "STREETFRAME — Tu momento. Tu fotografía.",
+  "Home": "Inicio",
+  "How it works": "Cómo funciona",
+  "Find my photos": "Ver mis fotos",
+  "Photographer": "Fotógrafo",
+  "Open navigation": "Abrir menú",
+  "Main navigation": "Menú principal",
+  "STREETFRAME Home": "Inicio de STREETFRAME",
+  "YOUR MOMENT. YOUR PHOTOGRAPH.": "TU MOMENTO. TU FOTOGRAFÍA.",
+  "A moment worth": "Un momento que merece",
+  "remembering.": "ser recordado.",
+  "We capture spontaneous moments on the streets. Find your photographs, choose your favourites and keep your memories forever.": "Capturamos momentos espontáneos en la calle. Encuentra tus fotografías, elige tus favoritas y guarda tus recuerdos para siempre.",
+  "Your photographs. Your choice. Your memories.": "Tus fotos. Tu elección. Tus recuerdos.",
+  "Contact us on Instagram: @rd__photography.01": "Contáctanos en Instagram: @rd__photography.01",
+  "Street portrait under a stone arch": "Retrato callejero bajo un arco de piedra",
+  "REAL MOMENTS. REAL PEOPLE.": "MOMENTOS REALES. PERSONAS REALES.",
+  "SIMPLE AND EASY": "SENCILLO Y RÁPIDO",
+  "Your photographs are just a few steps away.": "Tus fotografías están a solo unos pasos.",
+  "Enter your code": "Introduce tu código",
+  "Type the private gallery code your photographer gave you. Your moments are waiting.": "Escribe el código privado que te dio tu fotógrafo. Tus momentos te esperan.",
+  "View your photos": "Mira tus fotos",
+  "Browse your personal gallery and tap any photograph to admire it full screen.": "Recorre tu galería personal y toca cualquier foto para verla a pantalla completa.",
+  "Choose your package": "Elige tu paquete",
+  "One, three, ten or the full session: pick what suits you best.": "Una, tres, diez o la sesión completa: elige lo que prefieras.",
+  "Select your favourites": "Marca tus favoritas",
+  "Mark the photographs you love. A clear counter keeps you on track.": "Marca las fotos que te encantan. Un contador claro te guía.",
+  "Pay securely": "Paga con seguridad",
+  "Add your email address and complete your payment with SumUp.": "Añade tu correo y completa el pago con SumUp.",
+  "Receive them by email": "Recíbelas por correo",
+  "Once your payment is confirmed, your original photographs arrive by email, without watermark.": "Cuando se confirme el pago, tus fotos originales llegarán por correo, sin marca de agua.",
+  "KEEP YOUR FAVOURITES": "QUÉDATE CON TUS FAVORITAS",
+  "Choose your memories": "Elige tus recuerdos",
+  "Select your photographs and choose the package that works best for you.": "Selecciona tus fotos y elige el paquete que más te convenga.",
+  "Single": "Individual",
+  "1 photograph": "1 fotografía",
+  "Small set": "Pack pequeño",
+  "3 photographs": "3 fotografías",
+  "Collection": "Colección",
+  "10 photographs": "10 fotografías",
+  "Full session": "Sesión completa",
+  "All photographs": "Todas las fotografías",
+  "YOUR PHOTOGRAPHS ARE WAITING": "TUS FOTOGRAFÍAS TE ESPERAN",
+  "Let's find your moment.": "Encontremos tu momento.",
+  "YOUR PRIVATE GALLERY": "TU GALERÍA PRIVADA",
+  "Find your photos": "Encuentra tus fotos",
+  "Enter the unique code provided by your photographer to access your photographs.": "Introduce el código único que te dio tu fotógrafo para ver tus fotografías.",
+  "Gallery code": "Código de galería",
+  "Enter your gallery code": "Introduce tu código",
+  "Find gallery": "Buscar galería",
+  "YOUR PHOTOGRAPHS": "TUS FOTOGRAFÍAS",
+  "Your gallery": "Tu galería",
+  "Your Gallery": "Tu galería",
+  "STEP 1": "PASO 1",
+  "STEP 2": "PASO 2",
+  "Select your photos": "Selecciona tus fotos",
+  "Choose a package first.": "Primero elige un paquete.",
+  "Clear selection": "Borrar selección",
+  "No package selected": "Ningún paquete elegido",
+  "Choose a package to start": "Elige un paquete para empezar",
+  "Continue": "Continuar",
+  "Complete your order": "Completa tu pedido",
+  "Email address (required)": "Correo electrónico (obligatorio)",
+  "✉ Your photos will be sent to this email address. Please check it carefully.": "✉ Enviaremos tus fotos a este correo. Revísalo bien.",
+  "you@example.com": "tu@ejemplo.com",
+  "Continue to payment": "Ir al pago",
+  "Your original photographs are emailed to you after your payment is confirmed.": "Te enviamos las fotos originales por correo cuando se confirme el pago.",
+  "YOUR PURCHASE": "TU COMPRA",
+  "Your photographs": "Tus fotografías",
+  "After your payment has been confirmed, your purchased photographs will appear here.": "Cuando se confirme el pago, tus fotos compradas aparecerán aquí.",
+  "Access my downloads": "Ver mis descargas",
+  "INFORMATION": "INFORMACIÓN",
+  "Terms and conditions": "Términos y condiciones",
+  "STREETFRAME provides private photography galleries where customers can view and purchase photographs.": "STREETFRAME ofrece galerías privadas de fotografía donde los clientes pueden ver y comprar fotos.",
+  "Orders and payments": "Pedidos y pagos",
+  "Customers select a package and complete payment using the payment link provided during checkout. Orders are processed after payment verification.": "El cliente elige un paquete y paga con el enlace que aparece al finalizar. Los pedidos se procesan tras verificar el pago.",
+  "Digital photographs": "Fotografías digitales",
+  "Purchased original photographs are made available for digital download after the order is confirmed.": "Las fotos originales compradas se pueden descargar cuando se confirma el pedido.",
+  "Contact": "Contacto",
+  "For questions about an order or your photographs, contact the STREETFRAME team.": "Si tienes dudas sobre un pedido o tus fotos, contacta con el equipo de STREETFRAME.",
+  "← Back to home": "← Volver al inicio",
+  "YOUR INFORMATION": "TUS DATOS",
+  "Privacy policy": "Política de privacidad",
+  "STREETFRAME uses the information necessary to operate private photography galleries, process orders and deliver purchased photographs.": "STREETFRAME usa la información necesaria para gestionar galerías privadas, procesar pedidos y entregar las fotos compradas.",
+  "Information we may process": "Datos que podemos tratar",
+  "This may include gallery codes, selected photographs, order details and an email address when provided.": "Pueden incluir códigos de galería, fotos seleccionadas, datos del pedido y tu correo si lo facilitas.",
+  "Photograph storage": "Almacenamiento de las fotos",
+  "Original photographs and preview photographs are stored in private storage. Access is controlled by the gallery and order workflow.": "Las fotos originales y las vistas previas se guardan en un almacenamiento privado. El acceso se controla mediante la galería y el pedido.",
+  "Payments": "Pagos",
+  "Payments are handled through the payment provider. STREETFRAME does not ask customers to send card details through this website.": "Los pagos los gestiona el proveedor de pagos. STREETFRAME no pide datos de tarjeta en esta web.",
+  "For privacy-related questions, contact the STREETFRAME team.": "Para dudas sobre privacidad, contacta con el equipo de STREETFRAME.",
+  "Real moments. Beautiful memories.": "Momentos reales. Recuerdos bonitos.",
+  "Terms": "Términos",
+  "Privacy": "Privacidad",
+  "All rights reserved.": "Todos los derechos reservados.",
+  "STREETFRAME. All rights reserved.": "STREETFRAME. Todos los derechos reservados.",
+  "Photo preview": "Vista de la foto",
+  "Close": "Cerrar",
+  "Previous photo": "Foto anterior",
+  "Next photo": "Foto siguiente",
+  "Select this photo": "Elegir esta foto",
+  "✓ Selected": "✓ Elegida",
+  "Select": "Elegir",
+  "⤢ View": "⤢ Ver",
+  "View photo full screen": "Ver la foto a pantalla completa",
+  "Street photo": "Foto callejera",
+  "Preview unavailable": "Vista previa no disponible",
+  "Finding your photos...": "Buscando tus fotos...",
+  "Enter your gallery code.": "Introduce tu código.",
+  "Your photos are not here yet. Please open your link again a little later.": "Tus fotos aún no están. Vuelve a abrir tu enlace un poco más tarde.",
+  "Could not load this gallery.": "No se pudo cargar la galería.",
+  "Gallery not found.": "Galería no encontrada.",
+  "Full session already includes every photo.": "La sesión completa ya incluye todas las fotos.",
+  "Every photo in this gallery is included.": "Incluye todas las fotos de esta galería.",
+  "Not enough photos in this gallery": "No hay suficientes fotos en esta galería",
+  "Please choose a package.": "Elige un paquete.",
+  "There are no photos available to purchase.": "No hay fotos disponibles para comprar.",
+  "Your selection contains an invalid photo.": "Tu selección contiene una foto no válida.",
+  "Open a gallery first.": "Primero abre una galería.",
+  "Enter a valid email address. Your photos are sent there.": "Introduce un correo válido. Allí te enviaremos las fotos.",
+  "Preparing payment...": "Preparando el pago...",
+  "Please wait...": "Espera...",
+  "Could not create your order.": "No se pudo crear tu pedido.",
+  "Pay now with SumUp": "Pagar ahora con SumUp",
+  "Order reference": "Referencia del pedido",
+  "Paste your order reference": "Pega la referencia de tu pedido",
+  "Enter your order reference.": "Introduce la referencia de tu pedido.",
+  "Waiting for payment confirmation. Keep this page open, or come back later with the same link.": "Esperando la confirmación del pago. Deja esta página abierta o vuelve más tarde con el mismo enlace.",
+  "Download photo": "Descargar foto",
+  "Gallery code is required.": "Falta el código de galería.",
+  "Gallery not found or not published.": "Galería no encontrada o no publicada.",
+  "This gallery has expired.": "Esta galería ha caducado.",
+  "Unexpected server error.": "Error inesperado del servidor. Inténtalo de nuevo.",
+  "Invalid package.": "Paquete no válido.",
+  "Select the photographs you want to purchase.": "Selecciona las fotos que quieres comprar.",
+  "This package is not available.": "Este paquete no está disponible.",
+  "One or more selected photos do not belong to this gallery.": "Alguna foto elegida no pertenece a esta galería.",
+  "An original photo is not available. Please contact the photographer.": "Falta una foto original. Contacta con el fotógrafo.",
+  "The payment page could not be opened. Please try again.": "No se pudo abrir la página de pago. Inténtalo de nuevo.",
+  "Order not found.": "Pedido no encontrado.",
+  "No purchased photographs were found for this order.": "No se encontraron fotos compradas en este pedido.",
+  "Some purchased originals are unavailable. Contact the photographer.": "Faltan algunas fotos compradas. Contacta con el fotógrafo.",
+  "Connection problem. Please try again.": "Problema de conexión. Inténtalo de nuevo."
+};
+
+// Texts that contain numbers, emails or references.
+const ES_PATTERNS = [
+  [/^Found (\d+) photos\.$/, "Encontramos $1 fotos."],
+  [/^(\d+) photos$/, "$1 fotos"],
+  [/^(\d+) selected$/, "$1 elegidas"],
+  [/^All (\d+) photos included$/, "Las $1 fotos incluidas"],
+  [/^(\d+) of (\d+) selected( ✓)?$/, "$1 de $2 elegidas$3"],
+  [/^(\d+) \/ (\d+) · (\d+) of (\d+) selected$/, "$1 / $2 · $3 de $4 elegidas"],
+  [/^Tap exactly (\d+) photo\(s\)\.$/, "Toca exactamente $1 foto(s)."],
+  [/^This package includes (\d+) photos\. Tap a selected photo to remove it\.$/, "Este paquete incluye $1 fotos. Toca una foto elegida para quitarla."],
+  [/^1 Photo · (€\d+)$/, "1 foto · $1"],
+  [/^(\d+) Photos · (€\d+)$/, "$1 fotos · $2"],
+  [/^Full Session · (€\d+)$/, "Sesión completa · $1"],
+  [/^Please select exactly (\d+) photo\(s\) for this package\.$/, "Elige exactamente $1 foto(s) para este paquete."],
+  [/^This package requires exactly (\d+) selected photo\(s\)\.$/, "Este paquete necesita exactamente $1 foto(s)."],
+  [/^Order created\. Complete the payment\. After confirmation your photos are sent to (.+)\.$/, "Pedido creado. Completa el pago. Cuando se confirme, enviaremos tus fotos a $1."],
+  [/^Keep this order reference: (\S+)\. After payment is confirmed, return here and select Access my downloads\.$/, "Guarda esta referencia: $1. Cuando se confirme el pago, vuelve aquí y pulsa Ver mis descargas."],
+  [/^Payment confirmed\. (\d+) original photo\(s\) are ready\.$/, "Pago confirmado. Tus $1 foto(s) originales están listas."]
+];
+
+const NOT_TRANSLATED =
+  "#view-admin-dashboard, #view-photographer-login, .sf-overlay, .brand, #sfLang, script, style";
+const TRANSLATED_ATTRIBUTES = ["placeholder", "title", "aria-label", "alt"];
+const EN_FROM_ES = new Map(Object.entries(ES).map(([english, spanish]) => [spanish, english]));
+const textMemory = new WeakMap();
+const attributeMemory = new WeakMap();
+
+let language = "en";
+try {
+  const fromLink = new URLSearchParams(window.location.search).get("lang");
+  const stored = fromLink || localStorage.getItem("sf_lang");
+  if (stored === "es") language = "es";
+} catch (error) {
+  console.warn("Could not read the language choice:", error);
+}
+
+// Server errors arrive as "service returned HTTP 400: message"; customers only need the message.
+function cleanError(text) {
+  const server = text.match(/^[\w-]+ returned HTTP \d+: (.*)$/);
+  if (server) return server[1];
+  if (/^Cloudflare could not reach/.test(text)) return "Connection problem. Please try again.";
+  return text;
+}
+
+function toSpanish(english) {
+  if (Object.prototype.hasOwnProperty.call(ES, english)) return ES[english];
+  for (const [pattern, replacement] of ES_PATTERNS) {
+    if (pattern.test(english)) return english.replace(pattern, replacement);
+  }
+  return english;
+}
+
+function localize(value, memory) {
+  const parts = value.match(/^(\s*)([\s\S]*?)(\s*)$/);
+  const core = parts[2].replace(/\s+/g, " ");
+  if (!core) return { english: value, shown: value };
+
+  const english = memory && memory.shown === value
+    ? memory.english
+    : (() => {
+        const source = cleanError(EN_FROM_ES.get(core) || core);
+        return source === core ? value : parts[1] + source + parts[3];
+      })();
+
+  const englishCore = english.trim().replace(/\s+/g, " ");
+  const spanish = language === "es" ? toSpanish(englishCore) : englishCore;
+  const shown = spanish === englishCore ? english : parts[1] + spanish + parts[3];
+  return { english, shown };
+}
+
+function translateNode(node) {
+  const parent = node.parentElement;
+  if (!parent || parent.closest(NOT_TRANSLATED)) return;
+  const result = localize(node.nodeValue, textMemory.get(node));
+  textMemory.set(node, result);
+  if (node.nodeValue !== result.shown) node.nodeValue = result.shown;
+}
+
+function translateAttributes(element) {
+  if (element.closest(NOT_TRANSLATED) && !element.classList.contains("brand")) return;
+  const memory = attributeMemory.get(element) || {};
+  TRANSLATED_ATTRIBUTES.forEach(name => {
+    const value = element.getAttribute(name);
+    if (!value) return;
+    const result = localize(value, memory[name]);
+    memory[name] = result;
+    if (value !== result.shown) element.setAttribute(name, result.shown);
+  });
+  attributeMemory.set(element, memory);
+}
+
+function translateTree(root) {
+  if (root.nodeType === Node.TEXT_NODE) {
+    translateNode(root);
+    return;
+  }
+  if (root.nodeType !== Node.ELEMENT_NODE) return;
+  translateAttributes(root);
+  root.querySelectorAll("*").forEach(translateAttributes);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach(translateNode);
+}
+
+let pageTitle = "";
+
+function applyLanguage(next) {
+  language = next;
+  try {
+    localStorage.setItem("sf_lang", next);
+  } catch (error) {
+    console.warn("Could not save the language choice:", error);
+  }
+  document.documentElement.lang = next;
+  document.title = next === "es" ? toSpanish(pageTitle) : pageTitle;
+  $$("#sfLang button").forEach(button => {
+    const active = button.dataset.lang === next;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  translateTree(document.body);
+}
+
+function setupLanguage() {
+  const style = document.createElement("style");
+  style.textContent = `
+    #sfLang { display:flex; margin-left:auto; border:1px solid var(--border); border-radius:999px;
+      overflow:hidden; flex:none; background:#fff; }
+    #sfLang button { border:0; background:transparent; min-width:40px; min-height:40px;
+      font:700 0.8rem var(--font-body, inherit); color:var(--muted); cursor:pointer; }
+    #sfLang button.active { background:var(--text); color:#fff; }
+    @media (max-width:1000px) { .header-inner { gap:12px; } .main-nav { gap:14px; } }
+    @media (max-width:900px) and (min-width:721px) { .header-cta { display:none; } }
+  `;
+  document.head.appendChild(style);
+
+  const header = $(".header-inner");
+  if (header) {
+    const picker = document.createElement("div");
+    picker.id = "sfLang";
+    picker.setAttribute("role", "group");
+    picker.setAttribute("aria-label", "Language / Idioma");
+    picker.innerHTML =
+      '<button type="button" data-lang="en" title="English">EN</button>' +
+      '<button type="button" data-lang="es" title="Español">ES</button>';
+    header.insertBefore(picker, $("#mobileMenuToggle"));
+    $$("button", picker).forEach(button => {
+      button.addEventListener("click", () => applyLanguage(button.dataset.lang));
+    });
+  }
+
+  pageTitle = document.title;
+  applyLanguage(language);
+
+  new MutationObserver(changes => {
+    changes.forEach(change => {
+      if (change.type === "childList") change.addedNodes.forEach(translateTree);
+      else if (change.type === "characterData") translateNode(change.target);
+      else translateAttributes(change.target);
+    });
+  }).observe(document.body, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: TRANSLATED_ATTRIBUTES
+  });
 }
 
 /* -------------------- APP INITIALIZATION -------------------- */
@@ -1917,6 +2366,7 @@ async function initializeStreetframe() {
   restoreCustomerOrderReference();
 
   setupQuickClient();
+  setupLanguage();
   openOrderFromLink();
   openGalleryFromLink();
   await restoreAuthentication();
