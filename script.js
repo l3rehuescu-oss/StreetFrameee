@@ -1354,11 +1354,13 @@ function setupEasyBuying() {
   const style = document.createElement("style");
   style.textContent = `
     .package-step .section-heading { display:none; }
-    .package-step .package-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
-    .package-step .package-card { min-width:0; padding:10px 2px; gap:2px; }
-    .package-step .package-card strong { font-size:1.15rem; margin:0; }
-    .package-step .package-card span { font-size:0.72rem; margin:0; }
-    .package-step .package-card .package-name { display:none; }
+    .package-step .package-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+    .package-step .package-card { min-width:0; min-height:0; padding:14px 2px 10px; gap:0; justify-content:flex-start; line-height:1.2; }
+    .package-step .sf-qty { font:700 1.7rem/1.1 'Playfair Display', serif; color:var(--text); }
+    .package-step [data-package="50"] .sf-qty { font-size:1.15rem; line-height:1.63; }
+    .package-step .sf-unit { font-size:0.72rem; color:var(--muted); }
+    .package-step .package-card .sf-price { margin:10px 0 0; padding:5px 0; width:calc(100% - 12px);
+      border-top:1px solid var(--border); font:700 1.05rem var(--font-body); color:var(--accent-dark); }
     .step-heading .eyebrow { display:none; }
     .selection-bar { flex-wrap:wrap; gap:8px 14px; }
     .selection-bar [hidden], #sfBuyThis[hidden] { display:none !important; }
@@ -1379,6 +1381,12 @@ function setupEasyBuying() {
     .lightbox img { max-height:calc(100% - 215px); }
   `;
   document.head.appendChild(style);
+
+  // Compact price cards: number of photos, then the price.
+  [["5", "1", "photo"], ["10", "3", "photos"], ["25", "10", "photos"], ["50", "All", "photos"]].forEach(([key, qty, unit]) => {
+    const card = $(`.package-step [data-package="${key}"]`);
+    if (card) card.innerHTML = `<span class="sf-qty">${qty}</span><span class="sf-unit">${unit}</span><strong class="sf-price">€${PACKAGES[key].price}</strong>`;
+  });
 
   $$('a[href*="instagram.com"]').forEach(link => {
     link.classList.add("sf-social");
@@ -2223,6 +2231,9 @@ const ES = {
   "View your photos": "Mira tus fotos",
   "Browse your personal gallery and tap any photograph to admire it full screen.": "Recorre tu galería personal y toca cualquier foto para verla a pantalla completa.",
   "Choose your package": "Elige tu paquete",
+  "photo": "foto",
+  "photos": "fotos",
+  "All": "Todas",
   "One, three, ten or the full session: pick what suits you best.": "Una, tres, diez o la sesión completa: elige lo que prefieras.",
   "Select your favourites": "Marca tus favoritas",
   "Mark the photographs you love. A clear counter keeps you on track.": "Marca las fotos que te encantan. Un contador claro te guía.",
