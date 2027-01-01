@@ -1014,32 +1014,28 @@ function renderCustomerGallery() {
   updateSelectionDisplay();
 }
 
+// How many photos each price covers. "50" (all photos) is chosen with its own button.
+const COUNT_TO_PACKAGE = { 1: "5", 3: "10", 10: "25" };
+
+function packageFromSelection() {
+  state.selectedPackage = COUNT_TO_PACKAGE[state.selectedPhotoIds.size] || null;
+}
+
 function togglePhotoSelection(photoId) {
-  const packageInfo = PACKAGES[state.selectedPackage];
-
-  if (!packageInfo) {
-    showToast("Choose a package first.");
-    $(".package-step")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    return;
-  }
-
-  if (packageInfo.photos === null) {
-    showToast("Full session already includes every photo.");
-    return;
-  }
-
-  if (state.selectedPhotoIds.has(photoId)) {
+  if (state.selectedPackage === "50") {
+    // Leaving "all photos": start picking one by one from this photo.
+    state.selectedPhotoIds = new Set([photoId]);
+  } else if (state.selectedPhotoIds.has(photoId)) {
     state.selectedPhotoIds.delete(photoId);
-  } else if (packageInfo.photos === 1) {
-    state.selectedPhotoIds.clear();
-    state.selectedPhotoIds.add(photoId);
-  } else if (state.selectedPhotoIds.size >= packageInfo.photos) {
-    showToast(`This package includes ${packageInfo.photos} photos. Tap a selected photo to remove it.`);
+  } else if (state.selectedPhotoIds.size >= 10) {
+    showToast("10 photos is the most you can pick one by one. Choose all photos instead.");
     return;
   } else {
     state.selectedPhotoIds.add(photoId);
   }
 
+  packageFromSelection();
+  hideMessage($("#checkoutMessage"));
   updateSelectionDisplay();
 }
 
@@ -1074,9 +1070,16 @@ function paintLightbox() {
   button.textContent = selected ? "✓ Selected" : "Select this photo";
   button.classList.toggle("selected", selected);
 
-  const packageInfo = PACKAGES[state.selectedPackage];
-  const chosen = packageInfo?.photos ? ` · ${state.selectedPhotoIds.size} of ${packageInfo.photos} selected` : "";
-  $("#lightboxCounter").textContent = `${lightboxIndex + 1} / ${state.galleryPhotos.length}${chosen}`;
+  const picked = state.selectedPackage === "50" ? 0 : state.selectedPhotoIds.size;
+  $("#lightboxCounter").textContent =
+    `${lightboxIndex + 1} / ${state.galleryPhotos.length}${picked ? ` · ${picked} selected` : ""}`;
+
+  // "Buy this photo" only when it cannot silently drop other chosen photos.
+  const buy = $("#sfBuyThis");
+  if (buy) {
+    const size = state.selectedPhotoIds.size;
+    buy.hidden = !(size === 0 || (size === 1 && selected));
+  }
 }
 
 function openLightbox(index) {
@@ -1110,9 +1113,6 @@ function setupLightbox() {
   $("#lightboxSelect").addEventListener("click", () => {
     const photo = state.galleryPhotos[lightboxIndex];
     if (!photo) return;
-    if (!state.selectedPackage) {
-      closeLightbox();
-    }
     togglePhotoSelection(String(photo.id));
   });
 
@@ -1139,32 +1139,76 @@ function setupLightbox() {
   }, { passive: true });
 }
 
+// The next step worth offering for the current selection. Every claim matches the price list.
+function nextOffer(count, total) {
+  if (count === 1 && total >= 3) return "2 more for just €5";
+  if (count === 2 && total >= 3) return "Pick 1 more — 3 photos for €10";
+  if (count === 3 && total >= 10) return "7 more for €15";
+  if (count > 3 && count < 10) {
+    return total >= 10 ? `Pick ${10 - count} more: 10 photos, €2.50 each` : "";
+  }
+  if (count === 10 && total > 10) return `All ${total} photos for €25 more`;
+  return "";
+}
+
 function updateSelectionSummary() {
+  const full = state.selectedPackage === "50";
   const packageInfo = PACKAGES[state.selectedPackage];
   const count = state.selectedPhotoIds.size;
-  const title = $("#selectionBarTitle");
-  const status = $("#selectionBarStatus");
-  const hint = $("#selectionHint");
-  let ready = false;
-  let text = "Choose a package to start";
-  let help = "Choose a package first.";
+  const total = state.galleryPhotos.length;
+  const ready = Boolean(packageInfo) && count > 0;
 
-  if (packageInfo?.photos === null) {
-    ready = count > 0;
-    text = `All ${count} photos included`;
-    help = "Every photo in this gallery is included.";
-  } else if (packageInfo) {
-    ready = count === packageInfo.photos;
-    text = `${count} of ${packageInfo.photos} selected${ready ? " ✓" : ""}`;
-    help = `Tap exactly ${packageInfo.photos} photo(s).`;
+  let title = "No photos selected";
+  let status = "Tap the photos you love.";
+  let progress = 0;
+
+  if (full) {
+    title = `All ${total} photos · €50`;
+    status = "Every photo in this gallery is included.";
+    progress = 1;
+  } else if (count) {
+    const goal = count > 3 && total >= 10 ? 10 : Math.max(count, Math.min(3, total));
+    title = packageInfo
+      ? `${packageInfo.label} · €${packageInfo.price}`
+      : `${count} photos`;
+    const small = !ready && goal === count; // no bigger price fits this gallery
+    status = small ? `${count} selected` : `${count} of ${goal} selected${ready ? " ✓" : ""}`;
+    progress = small ? 0 : count / goal;
   }
 
-  if (title) title.textContent = packageInfo ? `${packageInfo.label} · €${packageInfo.price}` : "No package selected";
-  if (status) status.textContent = text;
-  if (hint) hint.textContent = help;
+  const set = (selector, text) => {
+    const element = $(selector);
+    if (element && element.textContent !== text) element.textContent = text;
+  };
+  set("#selectionBarTitle", title);
+  set("#selectionBarStatus", status);
+  set("#selectionHint", "Tap the photos you love.");
+  set("#sfOffer", full ? "" : nextOffer(count, total));
+
+  const meter = $("#sfMeter");
+  if (meter) {
+    meter.parentElement.hidden = !progress;
+    meter.style.width = `${Math.min(1, progress) * 100}%`;
+  }
+
+  // 4-9 photos have no price of their own: offer a way to buy three.
+  const three = $("#sfThree");
+  if (three) three.hidden = !(count > 3 && count < 10 && !full);
+
+  const all = $("#sfAll");
+  if (all) {
+    all.hidden = full || total <= 10;
+    const text = `All ${total} photos · €50 · €${(50 / total || 0).toFixed(2)} each`;
+    if (all.textContent !== text) all.textContent = text;
+  }
 
   const barButton = $("#selectionBarButton");
-  if (barButton) barButton.disabled = !ready;
+  if (barButton) {
+    barButton.hidden = !ready;
+    barButton.disabled = !ready;
+    const text = ready ? `Buy · €${packageInfo.price}` : "Continue";
+    if (barButton.textContent !== text) barButton.textContent = text;
+  }
   const payButton = $("#createCustomerOrder");
   if (payButton) payButton.disabled = !ready;
 }
@@ -1204,18 +1248,14 @@ function clearPhotoSelection() {
 function selectPackage(packageKey) {
   if (!PACKAGES[packageKey]) return;
 
-  const previous = PACKAGES[state.selectedPackage];
-  state.selectedPackage = packageKey;
-  const limit = PACKAGES[packageKey].photos;
-
-  if (limit === null) {
-    state.selectedPhotoIds = new Set(state.galleryPhotos.map(photo => String(photo.id)));
-  } else if (previous && previous.photos === null) {
-    state.selectedPhotoIds.clear();
-  } else {
-    state.selectedPhotoIds = new Set(Array.from(state.selectedPhotoIds).slice(0, limit));
+  if (packageKey !== "50") {
+    showToast("Just tap the photos you love. The price follows.");
+    $("#customerPhotoGrid")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
   }
 
+  state.selectedPackage = "50";
+  state.selectedPhotoIds = new Set(state.galleryPhotos.map(photo => String(photo.id)));
   updateSelectionDisplay();
 
   const message = $("#checkoutMessage");
@@ -1237,10 +1277,6 @@ function updatePackageSelection() {
     card.title = unavailable ? "Not enough photos in this gallery" : "";
   });
 
-  const button = $("#createCustomerOrder");
-  if (button) {
-    button.disabled = !state.selectedPackage;
-  }
 }
 
 function validatePackageSelection() {
@@ -1248,7 +1284,7 @@ function validatePackageSelection() {
   const packageInfo = PACKAGES[key];
 
   if (!packageInfo) {
-    throw new Error("Please choose a package.");
+    throw new Error("Choose 1, 3 or 10 photos, or all of them.");
   }
 
   const availableIds = state.galleryPhotos.map(photo => String(photo.id));
@@ -1274,6 +1310,123 @@ function validatePackageSelection() {
   }
 
   return selected;
+}
+
+/* -------------------- EASY BUYING -------------------- */
+
+const INSTAGRAM_ICON = // Font Awesome Free brands icon, CC BY 4.0, fontawesome.com
+  '<svg fill="currentColor" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><path fill="currentColor" d="M224.3 141a115 115 0 1 0 -.6 230 115 115 0 1 0 .6-230zm-.6 40.4a74.6 74.6 0 1 1 .6 149.2 74.6 74.6 0 1 1 -.6-149.2zm93.4-45.1a26.8 26.8 0 1 1 53.6 0 26.8 26.8 0 1 1 -53.6 0zm129.7 27.2c-1.7-35.9-9.9-67.7-36.2-93.9-26.2-26.2-58-34.4-93.9-36.2-37-2.1-147.9-2.1-184.9 0-35.8 1.7-67.6 9.9-93.9 36.1s-34.4 58-36.2 93.9c-2.1 37-2.1 147.9 0 184.9 1.7 35.9 9.9 67.7 36.2 93.9s58 34.4 93.9 36.2c37 2.1 147.9 2.1 184.9 0 35.9-1.7 67.7-9.9 93.9-36.2 26.2-26.2 34.4-58 36.2-93.9 2.1-37 2.1-147.8 0-184.8zM399 388c-7.8 19.6-22.9 34.7-42.6 42.6-29.5 11.7-99.5 9-132.1 9s-102.7 2.6-132.1-9c-19.6-7.8-34.7-22.9-42.6-42.6-11.7-29.5-9-99.5-9-132.1s-2.6-102.7 9-132.1c7.8-19.6 22.9-34.7 42.6-42.6 29.5-11.7 99.5-9 132.1-9s102.7-2.6 132.1 9c19.6 7.8 34.7 22.9 42.6 42.6 11.7 29.5 9 99.5 9 132.1s2.7 102.7-9 132.1z"/></svg>';
+
+function goToPayment() {
+  $("#checkoutPanel")?.scrollIntoView({ behavior: "instant", block: "center" });
+  $("#customerEmail")?.focus({ preventScroll: true });
+}
+
+// "How it works" in four steps, matching the way buying works now.
+function setupHowItWorks() {
+  const grid = $("#how-it-works .steps-grid");
+  if (!grid) return;
+  const steps = [
+    ["⌕", "Type your code", "Type your code or scan your QR. Your moments are waiting!"],
+    ["♡", "Tap what you love", "That smile, that hug, that look. Pick the photos that make you feel it all again."],
+    ["✓", "Pay securely", "Add your email and pay on SumUp's secure page. Your card details never touch our site."],
+    ["✉", "Get your originals", "Your original photos land in your inbox within 3 hours of payment, with no watermark."]
+  ];
+  grid.classList.remove("six-steps");
+  grid.innerHTML = steps.map(([icon, title, text], index) => `
+    <article class="step-card">
+      <span class="step-number">0${index + 1}</span>
+      <div class="step-icon">${icon}</div>
+      <h3>${title}</h3>
+      <p>${text}</p>
+    </article>`).join("");
+
+  const heading = grid.parentElement.querySelector(".section-heading");
+  if (heading) {
+    const eyebrow = heading.querySelector(".eyebrow");
+    const title = eyebrow?.nextElementSibling;
+    if (eyebrow) eyebrow.textContent = "HOW IT WORKS";
+    if (title) title.textContent = "Easy as a smile 📸";
+  }
+}
+
+function setupEasyBuying() {
+  const style = document.createElement("style");
+  style.textContent = `
+    .package-step .section-heading { display:none; }
+    .package-step .package-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+    .package-step .package-card { min-width:0; padding:10px 2px; gap:2px; }
+    .package-step .package-card strong { font-size:1.15rem; margin:0; }
+    .package-step .package-card span { font-size:0.72rem; margin:0; }
+    .package-step .package-card .package-name { display:none; }
+    .step-heading .eyebrow { display:none; }
+    .selection-bar { flex-wrap:wrap; gap:8px 14px; }
+    .selection-bar [hidden], #sfBuyThis[hidden] { display:none !important; }
+    .sf-meter { width:100%; height:8px; border-radius:9px; background:#eee8dc; overflow:hidden; }
+    .sf-meter i { display:block; height:100%; background:var(--accent); }
+    #sfOffer { width:100%; color:var(--accent-dark, #7a552c); font-weight:700; font-size:0.95rem; margin:0; }
+    #sfOffer:empty { display:none; }
+    .sf-extra { width:100%; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+    #sfThree { border:0; background:none; padding:8px 0; text-decoration:underline; color:var(--muted);
+      font:inherit; cursor:pointer; }
+    #sfAll { margin-left:auto; border:1px solid var(--accent); border-radius:999px; background:#fbf6ec;
+      color:var(--accent-dark, #7a552c); padding:10px 14px; font:700 0.85rem var(--font-body); cursor:pointer; }
+    #sfBuyThis { width:min(320px,86vw); border:0; border-radius:999px; background:var(--accent);
+      color:#fff; padding:16px; font:700 1.05rem var(--font-body); cursor:pointer; flex:none; }
+    .sf-social { display:inline-flex; align-items:center; justify-content:center; width:48px; height:48px;
+      border-radius:50%; border:1px solid var(--accent); color:var(--accent); }
+    .sf-social svg { width:26px; height:26px; }
+    .lightbox img { max-height:calc(100% - 215px); }
+  `;
+  document.head.appendChild(style);
+
+  $$('a[href*="instagram.com"]').forEach(link => {
+    link.classList.add("sf-social");
+    link.setAttribute("aria-label", "Instagram");
+    link.removeAttribute("style");
+    link.innerHTML = INSTAGRAM_ICON;
+  });
+
+  const bar = $(".selection-bar");
+  if (bar) {
+    bar.insertAdjacentHTML("beforeend", `
+      <div class="sf-meter" hidden><i id="sfMeter"></i></div>
+      <p id="sfOffer"></p>
+      <div class="sf-extra">
+        <button type="button" id="sfThree" hidden>Buy 3 for €10</button>
+        <button type="button" id="sfAll" hidden></button>
+      </div>`);
+    $("#sfAll").addEventListener("click", () => selectPackage("50"));
+    $("#sfThree").addEventListener("click", () => {
+      state.selectedPhotoIds = new Set(Array.from(state.selectedPhotoIds).slice(0, 3));
+      packageFromSelection();
+      updateSelectionDisplay();
+      showToast("Your first 3 photos are selected.");
+    });
+  }
+
+  const actions = $("#lightboxSelect")?.parentElement;
+  if (actions) {
+    const buy = document.createElement("button");
+    buy.type = "button";
+    buy.id = "sfBuyThis";
+    buy.textContent = "Buy this photo · €5";
+    actions.before(buy);
+    buy.addEventListener("click", () => {
+      const photo = state.galleryPhotos[lightboxIndex];
+      if (!photo) return;
+      state.selectedPhotoIds = new Set([String(photo.id)]);
+      packageFromSelection();
+      updateSelectionDisplay();
+      closeLightbox();
+      goToPayment();
+    });
+  }
+
+  const note = $(".checkout-note");
+  if (note) note.textContent = "🔒 Originals without watermark, by email, within 3 hours of payment.";
+
+  updateSelectionSummary();
 }
 
 /* -------------------- CUSTOMER ORDER / SUMUP -------------------- */
@@ -1693,9 +1846,7 @@ function setupEventListeners() {
       hideMessage($("#checkoutMessage"));
     });
   }
-  $("#selectionBarButton")?.addEventListener("click", () => {
-    $("#checkoutPanel")?.scrollIntoView({ behavior: "smooth", block: "center" });
-  });
+  $("#selectionBarButton")?.addEventListener("click", goToPayment);
 
   $("#downloadPurchasedPhotos")?.addEventListener("click", () => {
     requestCustomerDownloads($("#customerOrderReference")?.value.trim());
@@ -2027,6 +2178,28 @@ function setupQuickClient() {
 /* -------------------- LANGUAGE (ENGLISH / SPANISH) -------------------- */
 
 const ES = {
+  "HOW IT WORKS": "CÓMO FUNCIONA",
+  "Easy as a smile 📸": "Tan fácil como sonreír 📸",
+  "Type your code": "Escribe tu código",
+  "Type your code or scan your QR. Your moments are waiting!": "Escribe tu código o escanea tu QR. ¡Tus momentos te esperan!",
+  "Tap what you love": "Toca lo que te enamora",
+  "That smile, that hug, that look. Pick the photos that make you feel it all again.": "Esa sonrisa, ese abrazo, esa mirada. Elige las fotos que te hagan sentirlo otra vez.",
+  "Add your email and pay on SumUp's secure page. Your card details never touch our site.": "Añade tu correo y paga en la página segura de SumUp. Los datos de tu tarjeta nunca pasan por nuestra web.",
+  "Get your originals": "Recibe tus originales",
+  "Your original photos land in your inbox within 3 hours of payment, with no watermark.": "Tus fotos originales llegan a tu correo en un máximo de 3 horas tras el pago, sin marca de agua.",
+  "No photos selected": "Ninguna foto elegida",
+  "Tap the photos you love.": "Toca las fotos que te gusten.",
+  "2 more for just €5": "2 fotos más por solo €5",
+  "Pick 1 more — 3 photos for €10": "Elige 1 más: 3 fotos por €10",
+  "7 more for €15": "7 fotos más por €15",
+  "Buy 3 for €10": "Comprar 3 por €10",
+  "Buy this photo · €5": "Comprar esta foto · €5",
+  "Instagram": "Instagram",
+  "10 photos is the most you can pick one by one. Choose all photos instead.": "Puedes elegir hasta 10 fotos una a una. Para más, elige todas.",
+  "Just tap the photos you love. The price follows.": "Toca las fotos que te gusten. El precio se calcula solo.",
+  "Your first 3 photos are selected.": "Quedan elegidas tus 3 primeras fotos.",
+  "Choose 1, 3 or 10 photos, or all of them.": "Elige 1, 3 o 10 fotos, o todas.",
+  "🔒 Originals without watermark, by email, within 3 hours of payment.": "🔒 Originales sin marca de agua, por correo, en un máximo de 3 horas tras el pago.",
   "STREETFRAME — Your Moment. Your Photograph.": "STREETFRAME — Tu momento. Tu fotografía.",
   "Home": "Inicio",
   "How it works": "Cómo funciona",
@@ -2173,6 +2346,12 @@ const ES = {
 
 // Texts that contain numbers, emails or references.
 const ES_PATTERNS = [
+  [/^(\d+) \/ (\d+) · (\d+) selected$/, "$1 / $2 · $3 elegidas"],
+  [/^Pick (\d+) more: 10 photos, €2\.50 each$/, "Elige $1 más: 10 fotos, €2.50 cada una"],
+  [/^All (\d+) photos for €25 more$/, "Las $1 fotos por €25 más"],
+  [/^All (\d+) photos · €50$/, "Las $1 fotos · €50"],
+  [/^All (\d+) photos · €50 · €([\d.]+) each$/, "Las $1 fotos · €50 · €$2 cada una"],
+  [/^Buy · (€\d+)$/, "Comprar · $1"],
   [/^Found (\d+) photos\.$/, "Encontramos $1 fotos."],
   [/^(\d+) photos$/, "$1 fotos"],
   [/^(\d+) selected$/, "$1 elegidas"],
@@ -2352,6 +2531,8 @@ async function initializeStreetframe() {
   restoreCustomerOrderReference();
 
   setupQuickClient();
+  setupHowItWorks();
+  setupEasyBuying();
   setupLanguage();
   openOrderFromLink();
   openGalleryFromLink();
